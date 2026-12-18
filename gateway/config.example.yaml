@@ -1,0 +1,106 @@
+# watchword-gateway: пример конфигурации со всеми опциями.
+# Минимальные рабочие конфиги для конкретных сценариев — в examples/.
+#
+# Шаблоны в строках:
+#   ${secret:NAME}  — значение из раздела secrets (никогда не попадает к клиенту)
+#   ${env:NAME}     — переменная окружения процесса шлюза
+
+# Адрес, на котором слушает HTTP-фронтенд (`watchword-gateway serve`).
+# На хосте — только loopback. В контейнере — 0.0.0.0:3001, а порт
+# публикуется как 127.0.0.1:3001:3001 (см. README, раздел «Проброс»).
+listen: "127.0.0.1:3001"
+
+# Базовый URL для ссылок, которые шлюз отдаёт модели (файлы /f/<id>).
+# Должен открываться оттуда, где работает Bash модели:
+#   Claude Code на хосте            -> http://127.0.0.1:3001
+#   Claude Code в devcontainer      -> http://watchword-gw:3001 (имя сервиса в Docker DNS)
+# По умолчанию: http://<listen>, где 0.0.0.0 заменяется на 127.0.0.1.
+public_base_url: "http://127.0.0.1:3001"
+
+# Допустимые значения заголовка Host (защита от DNS rebinding). localhost,
+# 127.0.0.1, ::1 и хосты из public_base_url/listen разрешены всегда.
+# allowed_hosts: ["watchword-gw"]
+
+# Браузерные Origin, которым можно ходить в /mcp. Обычно не нужно:
+# Claude Code и другие CLI-клиенты не шлют Origin.
+# allowed_origins: []
+
+# Необязательный локальный токен: клиент обязан слать
+# "Authorization: Bearer <token>" на /mcp. Нужен, если порт шлюза видят
+# не только вы (общая Docker-сеть, проброс на другой хост).
+# local_token: "${secret:gateway_local_token}"
+
+session_idle_ttl: "30m"      # закрывать сессии клиента после простоя
+max_request_bytes: 67108864  # лимит тела MCP-запроса (store_entry бывает большим)
+default_server: watchword    # что отдаётся на /mcp и в `stdio` без --server
+
+log:
+  level: info   # debug | info | warn | error
+  format: text  # text | json
+
+# Режим `watchword-gateway stdio`: MCP идёт через stdin/stdout, а файловые
+# ссылки обслуживает отдельный HTTP-листенер.
+stdio:
+  files_listen: "127.0.0.1:0"   # 0 = случайный порт (у каждой сессии свой процесс)
+  # public_base_url: ""         # по умолчанию http://<фактический адрес files_listen>
+
+secrets:
+  # OAuth 2: шлюз — OAuth-клиент upstream. Один раз логинимся
+  # (`watchword-gateway login watchword` или /oauth/login/watchword),
+  # дальше шлюз сам обновляет access token: заранее (refresh_skew)
+  # и при 401 от upstream. Refresh token хранится в token_store (0600),
+  # ротация refresh token поддерживается, а между процессами работает
+  # файловая блокировка.
+  watchword:
+    oauth:
+      grant: authorization_code   # или client_credentials (сервисный аккаунт)
+      server: watchword           # discovery: RFC 9728 -> RFC 8414/OIDC
+      # issuer: "https://auth.example.com/"        # вместо server
+      # authorization_url / token_url / device_authorization_url / registration_url — явные адреса
+      # client_id: "..."          # без него — динамическая регистрация (RFC 7591), если сервер умеет
+      # client_secret: "${secret:watchword_client_secret}"
+      # token_auth_method: client_secret_basic   # или client_secret_post
+      scopes: ["watchword:read", "watchword:write", "offline_access"]
+      # audience: "https://watchword.example.com/api"   # Auth0
+      # resource: "https://watchword.example.com"       # RFC 8707; по умолчанию из discovery
+      # redirect_uri: "http://127.0.0.1:3001/oauth/callback"  # должен быть зарегистрирован в IdP
+      # token_store: "~/.config/watchword-gateway/tokens/watchword.json"
+      refresh_skew: "60s"
+
+  # Другие источники секретов (ровно один на секрет):
+  # static_token: {env: WATCHWORD_TOKEN}                         # переменная окружения шлюза
+  # docker_token: {file: /run/secrets/watchword_token}           # перечитывается при каждом запросе
+  # keychain:     {command: "security find-generic-password -s watchword-gw -w"}
+  # onepassword:  {command: ["op", "read", "op://Dev/watchword/token"], cache: "1h"}
+  # github_pat:   {command: "gh auth token"}
+
+servers:
+  # Удалённый MCP-сервер по Streamable HTTP.
+  watchword:
+    type: http
+    url: "https://watchword.example.com/mcp"
+    headers:
+      Authorization: "Bearer ${secret:watchword}"
+    files:
+      rewrite: true        # presigned S3 URL -> http://<public_base_url>/f/<id>
+      mode: auto           # auto | direct | upstream_proxy
+      link_ttl: "15m"
+      max_spool_bytes: 1073741824
+    # Описания инструментов, которые увидит модель (переопределяют upstream).
+    # При files.rewrite: true для upload_file/download_file уже подставлены
+    # описания без упоминания S3; здесь их можно заменить.
+    # tool_descriptions:
+    #   upload_file: "..."
+    max_sessions: 16
+
+  # Локальный stdio MCP-сервер. Креды попадают в процесс через env,
+  # а не через конфиг Claude Code. На каждую сессию клиента свой процесс.
+  # github:
+  #   type: stdio
+  #   command: npx
+  #   args: ["-y", "@modelcontextprotocol/server-github"]
+  #   env:
+  #     GITHUB_PERSONAL_ACCESS_TOKEN: "${secret:github_pat}"
+  #   # env_passthrough: [PATH, HOME]   # что унаследовать от шлюза; по умолчанию
+  #   #                                  # PATH, HOME, LANG, прокси и CA-переменные
+  #   # dir: /srv/work

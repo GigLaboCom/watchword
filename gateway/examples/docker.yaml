@@ -1,0 +1,22 @@
+# Сценарий B: шлюз в Docker на той же машине, порт опубликован только на 127.0.0.1.
+#   docker compose -f gateway/docker-compose.yml up -d
+#   open http://127.0.0.1:3001/oauth/login/watchword      # один раз
+#   claude mcp add --transport http watchword http://127.0.0.1:3001/mcp/watchword
+# listen берётся из WATCHWORD_GW_LISTEN=0.0.0.0:3001 (задано в образе).
+public_base_url: "http://127.0.0.1:3001"
+
+secrets:
+  watchword:
+    oauth:
+      server: watchword
+      scopes: ["watchword:read", "watchword:write", "offline_access"]
+      redirect_uri: "http://127.0.0.1:3001/oauth/callback"
+      token_store: /data/tokens/watchword.json
+
+servers:
+  watchword:
+    url: "https://watchword.example.com/mcp"
+    headers:
+      Authorization: "Bearer ${secret:watchword}"
+    files:
+      rewrite: true

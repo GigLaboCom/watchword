@@ -28,6 +28,7 @@ docker compose up -d    # Run with PostgreSQL + Streamable HTTP (via supergatewa
 - `internal/mcp/` — MCP server setup + tool handlers (text + file)
 - `internal/worker/` — Background expiration goroutine
 - `migrations/` — Embedded SQL migrations for SQLite and PostgreSQL
+- `gateway/` — `watchword-gateway`, a separate binary (`gateway/cmd/watchword-gateway`): a local MCP proxy. Claude Code talks to it on localhost or stdio; it injects upstream credentials (static/command/OAuth with refresh), rewrites `upload_file`/`download_file` links to local `/f/<id>` and streams them, and can front stdio MCP servers. It relies on the JSON shape of `UploadResult`/`DownloadResult`, so when those fields change, update `gateway/rewrite.go` and its tests. Docs: `gateway/docs/` (Russian; `design.md` explains the architecture). Tests parse the docs' tagged YAML examples and check links between the doc pages, so update the docs together with config keys
 
 ## Key Design Decisions
 

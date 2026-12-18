@@ -1,0 +1,30 @@
+# Сценарий C: Claude Code (сервис dev) и шлюз (watchword-gw) в одной сети.
+# Положите этот файл в .devcontainer/compose.yml своего проекта, а
+# devcontainer.yaml — рядом как .devcontainer/watchword-gateway.yaml.
+# Образ шлюза собирается заранее, из репозитория watchword:
+#   docker build -f gateway/Dockerfile -t watchword-gateway .
+# У dev нет ни токенов, ни доступа к volume с токенами.
+services:
+  dev:
+    image: mcr.microsoft.com/devcontainers/base:ubuntu
+    command: sleep infinity
+    volumes:
+      - ..:/workspaces/project
+    networks: [agent]
+
+  watchword-gw:
+    image: watchword-gateway:latest
+    volumes:
+      - ./watchword-gateway.yaml:/etc/watchword-gateway/config.yaml:ro
+      - gw-tokens:/data/tokens
+    restart: unless-stopped
+    networks: [agent]
+    # Порт наружу не публикуется: шлюз виден только из сети agent.
+    # Для браузерного OAuth-логина можно временно добавить:
+    # ports: ["127.0.0.1:3001:3001"]
+
+networks:
+  agent: {}
+
+volumes:
+  gw-tokens: {}
