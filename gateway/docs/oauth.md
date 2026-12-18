@@ -99,6 +99,7 @@ watchword-gateway check               # secret watchword  oauth: logged in, acce
 | Браузер | `watchword-gateway login watchword` | Шлюз печатает ссылку, временно слушает `redirect_uri` и ждёт redirect. |
 | Через запущенный шлюз | открыть `http://127.0.0.1:3001/oauth/login/watchword` | `serve` уже работает на этом порту (тогда команда выше не сможет занять порт и подскажет этот вариант). Удобно для Docker. |
 | Device flow | `watchword-gateway login --device watchword` | Нет браузера рядом: devcontainer, удалённый хост. Шлюз печатает адрес и код. |
+| Из Claude Code | `/mcp` → Authenticate, `claude mcp login <сервер>` или ссылка из ошибки / elicitation | Шлюз сам сообщает клиенту, что нужен логин. Настраивается `client_auth` и `login_prompt`, см. [client-login.md](client-login.md). |
 
 После логина:
 
@@ -137,11 +138,17 @@ Access token обновляется:
 ### Когда refresh невозможен
 
 Если refresh-токена нет или сервер отклонил его (`invalid_grant`: токен отозван,
-истёк срок сессии), запрос к upstream завершается ошибкой с подсказкой:
+истёк срок сессии), шлюз не отправляет запрос в upstream, а сообщает клиенту,
+что нужен логин. Как именно — задаёт `login_prompt` сервера
+([client-login.md](client-login.md#login_prompt)): 401-challenge для
+`client_auth: oauth`, URL elicitation или ошибка со ссылкой:
 
 ```
-oauth secret "watchword": ... login required (run `watchword-gateway login watchword`, or open http://127.0.0.1:<port>/oauth/login/watchword while the gateway runs)
+The MCP server "watchword" needs you to log in (OAuth secret "watchword": refresh token rejected (…)). To log in, open http://127.0.0.1:3001/oauth/login/watchword in a browser (or run `watchword-gateway login watchword`), then retry.
 ```
+
+`watchword-gateway check` печатает исходную ошибку секрета:
+`` oauth secret "watchword": …: login required (run `watchword-gateway login watchword`) ``.
 
 После логина перезапускать шлюз не нужно: следующий запрос возьмёт новые токены
 из `token_store`.

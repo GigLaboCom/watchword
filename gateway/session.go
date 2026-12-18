@@ -41,6 +41,12 @@ type Session struct {
 	active    int
 	done      chan struct{}
 	closeOnce sync.Once
+
+	// caps are the client's capabilities from its initialize request.
+	caps clientCaps
+	// elicitations maps an OAuth secret to the id of the URL elicitation
+	// the client was sent for it (login_gate.go).
+	elicitations map[string]string
 }
 
 type pendingReq struct {
@@ -202,7 +208,14 @@ func (s *Session) deliver(raw json.RawMessage) {
 // should go to it. The returned func unregisters it; unread server messages
 // go back to the backlog, unread responses are dropped.
 func (s *Session) listen(get bool) (*listener, func()) {
-	l := &listener{ch: make(chan delivery, listenerBuffer)}
+	l := newListener()
+	return l, s.attach(l, get)
+}
+
+func newListener() *listener { return &listener{ch: make(chan delivery, listenerBuffer)} }
+
+// attach registers an existing listener (see listen).
+func (s *Session) attach(l *listener, get bool) func() {
 	s.mu.Lock()
 	if get {
 		s.getLs = append(s.getLs, l)
@@ -223,7 +236,7 @@ func (s *Session) listen(get bool) (*listener, func()) {
 	}
 	s.mu.Unlock()
 
-	return l, func() {
+	return func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		l.closed = true

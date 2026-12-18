@@ -24,9 +24,15 @@ type Gateway struct {
 	servers map[string]*serverRuntime
 	files   *FileStore
 	logins  *Logins
+	clients *clientAuthority
 
 	mu       sync.Mutex
 	sessions map[string]*Session
+
+	// loginSrvs are temporary login listeners of the stdio frontend,
+	// keyed by address (login_gate.go).
+	loginSrvMu sync.Mutex
+	loginSrvs  map[string]bool
 }
 
 // New builds a gateway from a finalized config.
@@ -44,6 +50,7 @@ func New(cfg *Config, log *slog.Logger) *Gateway {
 	for name, sc := range cfg.Servers {
 		g.servers[name] = newServerRuntime(name, sc, secrets, log)
 	}
+	g.clients = newClientAuthority(g)
 	return g
 }
 
@@ -77,6 +84,9 @@ func (g *Gateway) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", g.handleHealth)
 	mux.Handle("/f/", g.files)
 	g.logins.Register(mux)
+	if g.clients.enabled() {
+		g.clients.Register(mux)
+	}
 	mux.HandleFunc("/mcp", g.handleMCP)
 	mux.HandleFunc("/mcp/{server}", g.handleMCP)
 	return g.guard(mux)
@@ -93,7 +103,10 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 			http.Error(w, "host not allowed (add it to allowed_hosts)", http.StatusForbidden)
 			return
 		}
-		if o := r.Header.Get("Origin"); o != "" && !g.cfg.OriginAllowed(o) && !strings.HasPrefix(r.URL.Path, "/oauth/") {
+		// Browser navigations to the login pages (GET /oauth/...) are the
+		// one place where a browser legitimately sends us an Origin.
+		browserLogin := r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/oauth/")
+		if o := r.Header.Get("Origin"); o != "" && !g.cfg.OriginAllowed(o) && !browserLogin {
 			g.log.Warn("rejected request: Origin not allowed", "origin", o, "path", r.URL.Path)
 			http.Error(w, "origin not allowed", http.StatusForbidden)
 			return
@@ -144,10 +157,22 @@ func (g *Gateway) handleMCP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("unknown MCP server %q; use /mcp/<name>", name), http.StatusNotFound)
 		return
 	}
-	if !g.checkLocalToken(r) {
-		w.Header().Set("WWW-Authenticate", `Bearer realm="watchword-gateway"`)
-		http.Error(w, "missing or wrong local token", http.StatusUnauthorized)
-		return
+	switch rt.cfg.ClientAuth {
+	case "local_token":
+		if !g.checkLocalToken(r) {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="watchword-gateway"`)
+			http.Error(w, "missing or wrong local token", http.StatusUnauthorized)
+			return
+		}
+	case "oauth":
+		if ok, presented := g.clients.verify(r, rt); !ok {
+			code, desc := "", ""
+			if presented {
+				code, desc = "invalid_token", "the access token is invalid, expired or for another server"
+			}
+			g.clients.challenge(w, r, code, desc)
+			return
+		}
 	}
 	switch r.Method {
 	case http.MethodPost:
@@ -210,6 +235,16 @@ func (g *Gateway) handlePost(w http.ResponseWriter, r *http.Request, rt *serverR
 			writeRPCError(w, http.StatusBadRequest, nil, codeInvalidReq, "missing Mcp-Session-Id header (send initialize first)")
 			return
 		}
+		initMsg := initializeMsg(msgs)
+		if need := rt.loginNeeded(r.Context()); len(need) > 0 {
+			rt.log.Warn("upstream login required; not opening a session", "secret", need[0].secret, "reason", need[0].reason)
+			if promptMode(rt.cfg, parseClientCaps(initMsg), frontendHTTP, true) == "challenge" {
+				g.clients.challenge(w, r, "invalid_token", loginMessage(rt.name, need[0], ""))
+				return
+			}
+			writeRPCError(w, http.StatusOK, initID, codeGatewayError, loginMessage(rt.name, need[0], g.loginURL(need[0].secret, frontendHTTP)))
+			return
+		}
 		sess, err = newSession(r.Context(), rt, g.files, g.cfg.PublicBaseURL)
 		if err != nil {
 			status := http.StatusBadGateway
@@ -220,6 +255,7 @@ func (g *Gateway) handlePost(w http.ResponseWriter, r *http.Request, rt *serverR
 			writeRPCError(w, status, initID, codeGatewayError, fmt.Sprintf("gateway cannot reach upstream %q: %v", rt.name, err))
 			return
 		}
+		sess.caps = parseClientCaps(initMsg)
 		g.mu.Lock()
 		g.sessions[sess.id] = sess
 		g.mu.Unlock()
@@ -238,9 +274,23 @@ func (g *Gateway) handlePost(w http.ResponseWriter, r *http.Request, rt *serverR
 	lst, unregister := sess.listen(false)
 	defer unregister()
 
+	// While an upstream login is needed, requests get a login prompt
+	// instead of being forwarded (login_gate.go).
+	need, mode := g.gate(r.Context(), sess, msgs, frontendHTTP)
+	if mode == "challenge" {
+		g.clients.challenge(w, r, "invalid_token", loginMessage(rt.name, need[0], ""))
+		return
+	}
+
 	var early []json.RawMessage
 	expected := 0
 	for _, m := range msgs {
+		if len(need) > 0 {
+			if rm, kind := classify(m); kind == kindRequest {
+				early = append(early, g.loginPromptResponse(sess, rm.ID, need[0], mode, frontendHTTP))
+				continue
+			}
+		}
 		isReq, err := sess.Send(r.Context(), m, lst)
 		if err != nil {
 			if rm, kind := classify(m); kind == kindRequest {
@@ -379,6 +429,45 @@ func (g *Gateway) handleDelete(w http.ResponseWriter, r *http.Request, rt *serve
 	w.WriteHeader(http.StatusOK)
 }
 
+// initializeMsg returns the initialize request among msgs, or nil.
+func initializeMsg(msgs []json.RawMessage) json.RawMessage {
+	for _, m := range msgs {
+		if rm, kind := classify(m); kind == kindRequest && rm.Method == "initialize" {
+			return m
+		}
+	}
+	return nil
+}
+
+func hasRequest(msgs []json.RawMessage) bool {
+	for _, m := range msgs {
+		if _, kind := classify(m); kind == kindRequest {
+			return true
+		}
+	}
+	return false
+}
+
+// gate checks, for a batch of client messages in an open session, whether
+// an upstream login is needed and how to prompt for it. When the login has
+// meanwhile completed (elsewhere), pending URL elicitations are completed.
+func (g *Gateway) gate(ctx context.Context, sess *Session, msgs []json.RawMessage, fe frontendKind) ([]loginNeed, string) {
+	rt := sess.rt
+	if len(rt.oauthSecrets) == 0 || !hasRequest(msgs) {
+		return nil, ""
+	}
+	need := rt.loginNeeded(ctx)
+	if len(need) == 0 {
+		if sess.hasPendingElicitations() {
+			sess.completeElicitations()
+		}
+		return nil, ""
+	}
+	mode := promptMode(rt.cfg, sess.caps, fe, false)
+	rt.log.Info("upstream login required; prompting the client", "secret", need[0].secret, "mode", mode)
+	return need, mode
+}
+
 func findInitialize(msgs []json.RawMessage) (json.RawMessage, bool) {
 	for _, m := range msgs {
 		if rm, kind := classify(m); kind == kindRequest && rm.Method == "initialize" {
@@ -493,20 +582,17 @@ func (g *Gateway) RunStdio(ctx context.Context, server string, in io.Reader, out
 		g.log.Info("file links served", "addr", ln.Addr().String(), "public_base_url", publicBase)
 	}
 
-	sess, err := newSession(ctx, rt, g.files, publicBase)
-	if err != nil {
-		return err
-	}
-	defer sess.Close()
-
 	write := func(msg json.RawMessage) {
 		_, _ = out.Write(append(compactJSON(msg), '\n'))
 	}
 
 	// One stream for everything: responses and server messages are written
-	// by a single goroutine in the order the upstream sent them.
-	lst, unregister := sess.listen(true)
-	defer unregister()
+	// by a single goroutine in the order the upstream sent them. The
+	// session is opened at the client's initialize, so an upstream login
+	// can be prompted for before any upstream connection exists.
+	lst := newListener()
+	stop := make(chan struct{})
+	defer close(stop)
 	var outstanding sync.WaitGroup
 	go func() {
 		for {
@@ -516,11 +602,21 @@ func (g *Gateway) RunStdio(ctx context.Context, server string, in io.Reader, out
 				if d.response {
 					outstanding.Done()
 				}
-			case <-sess.Done():
+			case <-stop:
 				return
 			case <-ctx.Done():
 				return
 			}
+		}
+	}()
+
+	var sess *Session
+	var sessDone <-chan struct{}
+	unregister := func() {}
+	defer func() {
+		unregister()
+		if sess != nil {
+			sess.Close()
 		}
 	}()
 
@@ -550,7 +646,7 @@ func (g *Gateway) RunStdio(ctx context.Context, server string, in io.Reader, out
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-sess.Done():
+		case <-sessDone:
 			return fmt.Errorf("upstream %q closed the session", server)
 		case err := <-readErr:
 			done := make(chan struct{})
@@ -571,17 +667,46 @@ func (g *Gateway) RunStdio(ctx context.Context, server string, in io.Reader, out
 				}
 				continue
 			}
+			var need []loginNeed
+			mode := ""
+			if sess != nil {
+				need, mode = g.gate(ctx, sess, msgs, frontendStdio)
+			} else if len(rt.oauthSecrets) > 0 && initializeMsg(msgs) != nil {
+				need = rt.loginNeeded(ctx)
+			}
 			for _, m := range msgs {
 				rm, kind := classify(m)
+				switch {
+				case sess == nil && kind == kindRequest && rm.Method == "initialize":
+					if len(need) > 0 {
+						g.log.Warn("upstream login required; not opening a session", "server", rt.name, "secret", need[0].secret, "reason", need[0].reason)
+						reply(errorResponse(rm.ID, codeGatewayError, loginMessage(rt.name, need[0], g.stdioConnectLoginURL(need[0].secret))))
+						continue
+					}
+					s, err := newSession(ctx, rt, g.files, publicBase)
+					if err != nil {
+						reply(errorResponse(rm.ID, codeGatewayError, fmt.Sprintf("gateway cannot reach upstream %q: %v", rt.name, err)))
+						continue
+					}
+					s.caps = parseClientCaps(m)
+					sess, sessDone = s, s.Done()
+					unregister = s.attach(lst, true)
+				case sess == nil:
+					if kind == kindRequest {
+						reply(errorResponse(rm.ID, codeInvalidReq, "send initialize first"))
+					}
+					continue
+				case len(need) > 0 && kind == kindRequest:
+					reply(g.loginPromptResponse(sess, rm.ID, need[0], mode, frontendStdio))
+					continue
+				}
 				if kind == kindRequest {
 					outstanding.Add(1)
 				}
-				isReq, err := sess.Send(ctx, m, lst)
-				if err != nil && kind == kindRequest {
+				if _, err := sess.Send(ctx, m, lst); err != nil && kind == kindRequest {
 					outstanding.Done()
 					reply(errorResponse(rm.ID, codeGatewayError, err.Error()))
 				}
-				_ = isReq
 			}
 		}
 	}

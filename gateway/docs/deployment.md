@@ -159,6 +159,10 @@ OAuth-логин: откройте в браузере хоста `http://127.0.
    ```bash
    docker exec -it "$(docker ps -qf name=watchword-gw)" watchword-gateway login --device watchword
    ```
+   Или опубликуйте порт на `127.0.0.1` хоста и задайте
+   `login_base_url: http://127.0.0.1:3001`: тогда ошибка в `claude mcp list` и
+   URL elicitation дадут ссылку, которая открывается в браузере хоста (см.
+   [client-login.md](client-login.md#login_base_url)).
 
 Что важно:
 
@@ -169,6 +173,10 @@ OAuth-логин: откройте в браузере хоста `http://127.0.
   `{"sandbox": {"network": {"allowedDomains": ["watchword-gw"]}}}`.
 - Для браузерного логина можно временно опубликовать порт
   (`ports: ["127.0.0.1:3001:3001"]`) и открыть `http://127.0.0.1:3001/oauth/login/watchword`.
+- `client_auth: oauth` (логин кнопкой Authenticate в Claude Code) здесь не
+  работает: Claude Code отправляет креды на token endpoint только по HTTPS или
+  loopback, а `watchword-gw` — ни то, ни другое. Подробнее — в
+  [client-login.md](client-login.md#ограничения-claude-code).
 
 ## D. Удалённый хост или Kubernetes
 

@@ -136,6 +136,20 @@ type asMetadata struct {
 // ErrLoginRequired means there is no usable refresh token.
 var ErrLoginRequired = errors.New("login required")
 
+// LoginRequiredError is returned when an OAuth secret needs an interactive
+// login. errors.Is(err, ErrLoginRequired) matches it. Frontends turn it into
+// a login prompt with a real URL (see login_gate.go).
+type LoginRequiredError struct {
+	Secret string
+	Reason string
+}
+
+func (e *LoginRequiredError) Error() string {
+	return fmt.Sprintf("oauth secret %q: %s: login required (run `watchword-gateway login %s`)", e.Secret, e.Reason, e.Secret)
+}
+
+func (e *LoginRequiredError) Is(target error) bool { return target == ErrLoginRequired }
+
 type oauthProvider struct {
 	name         string
 	cfg          *OAuthConfig
@@ -164,8 +178,7 @@ func newOAuthProvider(name string, cfg *OAuthConfig, discoveryURL string, secret
 }
 
 func (p *oauthProvider) loginRequired(reason string) error {
-	return fmt.Errorf("oauth secret %q: %s: %w (run `watchword-gateway login %s`, or open http://127.0.0.1:<port>/oauth/login/%s while the gateway runs)",
-		p.name, reason, ErrLoginRequired, p.name, p.name)
+	return &LoginRequiredError{Secret: p.name, Reason: reason}
 }
 
 // markStale forces a refresh on the next Token call (after an upstream 401).

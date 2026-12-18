@@ -64,12 +64,34 @@ claude mcp add --transport http watchword http://127.0.0.1:3001/mcp/watchword \
 }
 ```
 
+### С OAuth шлюза
+
+Если у сервера [`client_auth: oauth`](client-login.md#client_auth), заголовок не
+нужен: Claude Code сам получит токен у шлюза.
+
+```bash
+claude mcp add --transport http watchword http://127.0.0.1:3001/mcp/watchword
+claude mcp login watchword        # или в сессии: /mcp → watchword → Authenticate
+```
+
+Браузер откроет страницу шлюза. Если нужен логин в upstream, шлюз проведёт
+через IdP upstream и вернёт браузер в Claude Code. Статический заголовок
+`Authorization` для такого сервера не передавайте: с ним Claude Code OAuth не
+запускает. Работает только при подключении по `127.0.0.1` или `localhost`, см.
+[ограничения](client-login.md#ограничения-claude-code).
+
 ## Проверка
 
 ```bash
 claude mcp list
 # watchword: http://127.0.0.1:3001/mcp/watchword (HTTP) - ✔ Connected
+# reports:   http://127.0.0.1:3001/mcp/reports (HTTP) - ! Needs authentication
 ```
+
+`! Needs authentication` — сервер с `client_auth: oauth`, у Claude Code ещё нет
+токена шлюза или upstream-логин пропал. `✘ Failed to connect: The MCP server "x"
+needs you to log in …` — нужен логин в upstream, ссылка есть в тексте (см.
+[client-login.md](client-login.md#ошибка-со-ссылкой)).
 
 В сессии то же показывает `/mcp`.
 
@@ -138,9 +160,18 @@ Watchword), ничего добавлять не надо.
 выхода данных. Список его upstream и лог стоит согласовать с владельцем
 политики. Для stdio-варианта правило задаётся по команде, а не по URL.
 
-## Почему Claude Code не запускает свой OAuth
+## OAuth Claude Code и upstream
 
 Если upstream отвечает 401 с `WWW-Authenticate`, Claude Code сам начал бы
 OAuth-авторизацию прямо к upstream, в обход шлюза. Шлюз такой ответ клиенту не
 передаёт: он сам обновляет токен и повторяет запрос (см. [oauth.md](oauth.md)).
-Claude Code видит 401 только от самого шлюза, когда не совпал `local_token`.
+
+Claude Code видит 401 только от самого шлюза:
+
+- `missing or wrong local token` — не совпал `local_token`;
+- `WWW-Authenticate: Bearer resource_metadata="http://127.0.0.1:3001/.well-known/…"`
+  — сервер с `client_auth: oauth`. OAuth-поток Claude Code идёт к шлюзу, а не к
+  upstream. В браузере шлюз при необходимости проводит и через логин upstream.
+  Claude Code получает только токен шлюза, upstream-токены остаются у шлюза.
+
+Все способы запустить логин из Claude Code — в [client-login.md](client-login.md).

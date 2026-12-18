@@ -87,6 +87,19 @@ func errorResponse(id json.RawMessage, code int, msg string) json.RawMessage {
 	return b
 }
 
+// errorResponseData is errorResponse with an error.data member.
+func errorResponseData(id json.RawMessage, code int, msg string, data any) json.RawMessage {
+	if len(id) == 0 {
+		id = json.RawMessage("null")
+	}
+	b, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      id,
+		"error":   map[string]any{"code": code, "message": msg, "data": data},
+	})
+	return b
+}
+
 var errInvalidJSON = errors.New("invalid JSON")
 
 // splitBatch accepts a single message or a JSON-RPC batch array.

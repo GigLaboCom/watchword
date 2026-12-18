@@ -13,6 +13,7 @@ Claude Code и в транскрипт модели они не попадают
 | Запустить в первый раз и подключить Claude Code | [Быстрый старт](getting-started.md) |
 | Выбрать вариант развёртывания: хост, Docker, devcontainer, удалённый хост, stdio | [Развёртывание и проброс](deployment.md) |
 | Подключить к серверу с OAuth 2, чтобы refresh делал шлюз | [OAuth 2](oauth.md) |
+| Логиниться в upstream из Claude Code (`/mcp` → Authenticate, ссылка, elicitation) | [Логин из Claude Code](client-login.md) |
 | Поставить перед шлюзом локальный stdio-сервер (GitHub и т. п.) | [stdio-серверы](stdio-servers.md) |
 | Найти опцию конфига | [Справочник конфигурации](configuration.md) |
 | Что-то не работает | [Диагностика](troubleshooting.md) |
@@ -30,6 +31,9 @@ Claude Code и в транскрипт модели они не попадают
   песочница Bash, защита конфига шлюза от модели, что значит `✔ Connected`.
 - [OAuth 2](oauth.md): discovery, регистрация клиента, способы логина, refresh и
   ротация, хранилище токенов, особенности Auth0 и Keycloak.
+- [Логин из Claude Code](client-login.md): `client_auth` (шлюз как OAuth-сервер
+  для Claude Code), `login_prompt` (401-challenge, URL elicitation, ошибка со
+  ссылкой), `login_base_url`, ограничения Claude Code.
 - [stdio-серверы](stdio-servers.md): секреты через env, наследуемые переменные,
   жизненный цикл процессов.
 - [Файловые ссылки](files.md): что видит модель, режимы `files.mode`, лимиты и

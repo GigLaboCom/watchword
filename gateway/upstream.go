@@ -40,6 +40,9 @@ type serverRuntime struct {
 	client  *http.Client
 	log     *slog.Logger
 	slots   chan struct{}
+	// oauthSecrets are the authorization_code OAuth secrets this server
+	// uses; they decide whether a login prompt is needed (login_gate.go).
+	oauthSecrets []string
 }
 
 func newServerRuntime(name string, cfg *ServerConfig, secrets *Secrets, log *slog.Logger) *serverRuntime {
@@ -52,9 +55,10 @@ func newServerRuntime(name string, cfg *ServerConfig, secrets *Secrets, log *slo
 		secrets: secrets,
 		// No overall timeout: responses may be long SSE streams. Requests
 		// are bound by their contexts instead.
-		client: &http.Client{Transport: tr},
-		log:    log.With("server", name),
-		slots:  make(chan struct{}, cfg.MaxSessions),
+		client:       &http.Client{Transport: tr},
+		log:          log.With("server", name),
+		slots:        make(chan struct{}, cfg.MaxSessions),
+		oauthSecrets: oauthSecretNames(cfg, secrets),
 	}
 }
 

@@ -28,7 +28,22 @@ public_base_url: "http://127.0.0.1:3001"
 # Необязательный локальный токен: клиент обязан слать
 # "Authorization: Bearer <token>" на /mcp. Нужен, если порт шлюза видят
 # не только вы (общая Docker-сеть, проброс на другой хост).
+# Для отдельного сервера требование меняет servers.<name>.client_auth.
 # local_token: "${secret:gateway_local_token}"
+
+# Базовый URL ссылок на логин (/oauth/login/<secret>) в сообщениях клиенту.
+# Их открывает браузер пользователя, а не Bash модели, поэтому в devcontainer
+# здесь опубликованный порт хоста. По умолчанию: public_base_url.
+# login_base_url: "http://127.0.0.1:3001"
+
+# Шлюз как OAuth-сервер для клиентов (серверы с client_auth: oauth).
+# Claude Code получает у шлюза свой токен, а логин в upstream проходит в том же
+# окне браузера. См. docs/client-login.md.
+# client_oauth:
+#   key_file: "~/.config/watchword-gateway/client-oauth.key"  # удаление отзывает все токены
+#   access_token_ttl: "1h"
+#   refresh_token_ttl: "720h"
+#   redirect_hosts: []        # loopback разрешён всегда
 
 session_idle_ttl: "30m"      # закрывать сессии клиента после простоя
 max_request_bytes: 67108864  # лимит тела MCP-запроса (store_entry бывает большим)
@@ -92,6 +107,16 @@ servers:
     # tool_descriptions:
     #   upload_file: "..."
     max_sessions: 16
+    # Как клиент входит в шлюз: none | local_token | oauth.
+    # По умолчанию local_token, если он задан, иначе none.
+    # client_auth: oauth
+    # Как сообщить, что нужен логин в upstream (docs/client-login.md):
+    #   auto        — elicitation, если клиент умеет; иначе 401 (client_auth: oauth)
+    #                 или ошибка со ссылкой
+    #   elicitation — как auto, но посреди сессии без 401
+    #   challenge   — всегда 401 (только с client_auth: oauth)
+    #   error       — всегда ошибка со ссылкой
+    # login_prompt: auto
 
   # Локальный stdio MCP-сервер. Креды попадают в процесс через env,
   # а не через конфиг Claude Code. На каждую сессию клиента свой процесс.

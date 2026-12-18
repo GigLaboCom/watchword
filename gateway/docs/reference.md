@@ -36,7 +36,7 @@ watchword-gateway version
 
 ## HTTP-эндпоинты (`serve`)
 
-Все эндпоинты проверяют заголовок `Host`. Все, кроме `/oauth/`, проверяют и
+Все эндпоинты проверяют заголовок `Host`. Все, кроме `GET /oauth/…`, проверяют и
 `Origin` (см. [security.md](security.md#защита-от-браузера)).
 
 | Метод и путь | Назначение |
@@ -49,7 +49,15 @@ watchword-gateway version
 | `PUT` / `POST /f/<id>` | Загрузить файл по ссылке из `upload_file`. |
 | `GET /oauth/login/<secret>` | Начать OAuth-логин (redirect на IdP). |
 | `GET /oauth/callback` | Redirect от IdP. |
+| `GET /.well-known/oauth-protected-resource/mcp/<server>` | RFC 9728 metadata сервера с `client_auth: oauth`. Без суффикса и с `/mcp` — для `default_server`. |
+| `GET /.well-known/oauth-authorization-server` | RFC 8414 metadata шлюза как authorization server. |
+| `POST /oauth/client/register` | RFC 7591: регистрация клиента. Только `application/json`, redirect URI — loopback или `client_oauth.redirect_hosts`. Ответ 201. |
+| `GET /oauth/client/authorize` | Авторизация клиента: PKCE S256, параметр `resource` — URL сервера. При необходимости проводит браузер через логин upstream. |
+| `POST /oauth/client/token` | Гранты `authorization_code` и `refresh_token`. Refresh отклоняется с `invalid_grant`, пока нужен логин upstream. |
 | `GET /healthz` | `{"status":"ok","version":"0.1.0","servers":["watchword"],"sessions":1}` |
+
+Эндпоинты `/.well-known/…` и `/oauth/client/…` есть, только если хотя бы у
+одного сервера `client_auth: oauth` (см. [client-login.md](client-login.md)).
 
 Ответ на `POST /mcp`:
 
@@ -64,7 +72,7 @@ watchword-gateway version
 | HTTP | Когда |
 |---|---|
 | 400 | Тело не JSON; первый запрос без `Mcp-Session-Id` не `initialize` (JSON-RPC `-32600`). |
-| 401 | Задан `local_token`, а клиент его не прислал или прислал неверный. |
+| 401 | `client_auth: local_token`, а клиент не прислал `local_token` или прислал неверный. `client_auth: oauth`: нет токена шлюза, он неверен или истёк, или нужен логин upstream; в `WWW-Authenticate` есть `resource_metadata`. |
 | 403 | `Host` или `Origin` не разрешены. |
 | 404 | Неизвестный `<server>`; неизвестная или закрытая сессия (JSON-RPC `-32001`, клиент должен заново отправить `initialize`); файловая ссылка истекла. |
 | 405 | Метод не подходит для пути или для файловой ссылки. |
@@ -76,8 +84,15 @@ watchword-gateway version
 
 Ошибки HTTP-upstream, в том числе при самом `initialize`, приходят не HTTP-кодом,
 а ответом JSON-RPC с кодом `-32000` и понятным текстом. Например: `upstream "watchword"
-returned HTTP 500: …`, `cannot call upstream "watchword": …` или сообщение OAuth
-`login required (run …)`.
+returned HTTP 500: …` или `cannot call upstream "watchword": …`.
+
+Если нужен логин в upstream, ответ зависит от `login_prompt`
+([client-login.md](client-login.md#login_prompt)):
+
+| JSON-RPC код | Когда |
+|---|---|
+| `-32000` | Ошибка со ссылкой: `The MCP server "x" needs you to log in (…). To log in, open <ссылка> …`. |
+| `-32042` | URL elicitation (клиент объявил `capabilities.elicitation.url`): ссылка в `error.data.elicitations[0].url`. После логина шлюз шлёт `notifications/elicitation/complete`. |
 
 ## Заголовки к upstream (HTTP)
 

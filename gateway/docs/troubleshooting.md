@@ -41,7 +41,7 @@
 | Ошибка в ответе на `initialize`: `cannot call upstream "x": …`, `upstream "x" returned HTTP …` | Шлюз доступен, а upstream нет. Запустите `check`: там будет причина (DNS, TLS, прокси, 401, OAuth). |
 | HTTP 502 `gateway cannot reach upstream …` | Для stdio-сервера: процесс не запустился или не удалось получить секреты для его `env`. Причина — в тексте ошибки. |
 | HTTP 503 | Достигнут `max_sessions`. Посмотрите `sessions` в `/healthz`. Брошенные сессии закрываются через `session_idle_ttl`. |
-| Подключился, но инструменты падают с `login required` | Нет OAuth-логина. См. [OAuth](#oauth) ниже. |
+| Подключился, но инструменты падают с `login required` или `needs you to log in` | Нет OAuth-логина. См. [OAuth](#oauth) и [Логин из Claude Code](#логин-из-claude-code) ниже. |
 
 ## Секреты
 
@@ -57,7 +57,7 @@
 
 | Сообщение | Причина и решение |
 |---|---|
-| `` … login required (run `watchword-gateway login x` …) `` | Нет refresh-токена или IdP отклонил его (`invalid_grant`: отозван, истекла сессия). Выполните `login`. Перезапускать шлюз не нужно. |
+| `` … login required (run `watchword-gateway login x` …) `` или `The MCP server "y" needs you to log in …` | Нет refresh-токена или IdP отклонил его (`invalid_grant`: отозван, истекла сессия). Откройте ссылку из сообщения или выполните `login`. Перезапускать шлюз не нужно. |
 | `protected resource metadata not found` | У upstream нет RFC 9728 metadata (в Watchword не настроен `auth.resource_metadata`). Задайте `issuer` вместо `server`. |
 | `authorization server metadata for … not found` | Неверный `issuer` или у IdP нестандартные пути discovery. Задайте `token_url` и `authorization_url` явно. |
 | `no client_id configured and the server offers no dynamic registration` | IdP не поддерживает регистрацию клиентов. Создайте клиента в IdP и укажите `client_id`. |
@@ -69,6 +69,23 @@
 | `token endpoint returned HTTP 400: … invalid_target` или `AADSTS901002` | IdP не принимает параметр `resource`. Задайте `issuer` вместо `server` (см. [oauth.md](oauth.md#discovery)). |
 | Предупреждение `the authorization server issued no refresh token …` | Добавьте scope `offline_access` или включите refresh-токены у клиента и API, затем залогиньтесь заново. |
 | Через несколько часов снова `login required` (Keycloak) | Refresh-токен привязан к SSO-сессии. Нужен `offline_access`. |
+
+## Логин из Claude Code
+
+См. [client-login.md](client-login.md).
+
+| Симптом | Причина и решение |
+|---|---|
+| `! Needs authentication` в `claude mcp list` | Сервер с `client_auth: oauth`: у Claude Code нет токена шлюза, или токен отозван, или нужен логин upstream. `/mcp` → сервер → Authenticate или `claude mcp login <имя>`. |
+| `✘ Failed to connect: The MCP server "x" needs you to log in …` | Нужен логин в upstream. Откройте ссылку из текста, затем `/mcp` → Reconnect. Если ссылка не открывается в браузере (адрес из Docker-сети), задайте `login_base_url`. |
+| Claude Code не предлагает Authenticate, сервер просто падает с 401 | В `claude mcp add` передан `--header 'Authorization: …'`: со статическим заголовком Claude Code OAuth не запускает. Удалите и добавьте сервер без заголовка. |
+| OAuth Claude Code не стартует при подключении по `http://watchword-gw:3001` | Claude Code шлёт креды на token endpoint только по HTTPS или loopback. В devcontainer используйте `login_prompt` и `login_base_url` вместо `client_auth: oauth`. |
+| Страница шлюза `Unknown client_id …` | Ключ `client_oauth.key_file` сменился (удалён, другой путь, другой контейнер). Выполните `claude mcp logout <имя>`, затем снова Authenticate. |
+| `invalid_redirect_uri: redirect URI "…" must be http(s) on a loopback host …` | Клиент регистрирует не-loopback redirect. Добавьте хост в `client_oauth.redirect_hosts`. |
+| `invalid_target: resource must be the URL of an MCP endpoint with client_auth: oauth …` | Клиент запросил токен для сервера без `client_auth: oauth` или с опечаткой в URL. |
+| Refresh у клиента: `invalid_grant` `upstream login required …` | Ожидаемо: upstream-логин пропал. Claude Code покажет `! Needs authentication`, повторный Authenticate проведёт через логин upstream. |
+| Логин по ссылке прошёл, а Claude Code не продолжил | Клиент не обработал `notifications/elicitation/complete`. Повторите запрос: шлюз видит, что логин есть, и пропускает запросы. |
+| В stdio ошибка при подключении без ссылки, только `run watchword-gateway login x` | Так задумано: клиент завершает процесс после неудачного `initialize`, и ссылка умерла бы вместе с ним. Выполните `login` или запустите `serve` на порту `redirect_uri`. |
 
 ## Файловые ссылки
 

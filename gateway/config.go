@@ -61,18 +61,25 @@ type Config struct {
 	// an Origin header (CLI clients) are always accepted.
 	AllowedOrigins []string `yaml:"allowed_origins"`
 	// LocalToken, when set, must be sent by clients as
-	// "Authorization: Bearer <token>" on /mcp routes. Templates allowed.
-	LocalToken      string   `yaml:"local_token"`
+	// "Authorization: Bearer <token>" on /mcp routes of servers whose
+	// client_auth is local_token (the default when local_token is set).
+	// Templates allowed.
+	LocalToken string `yaml:"local_token"`
+	// LoginBaseURL is the base of login links shown to the user
+	// (/oauth/login/<secret>). It must open in the user's browser.
+	// Default: public_base_url.
+	LoginBaseURL    string   `yaml:"login_base_url"`
 	SessionIdleTTL  Duration `yaml:"session_idle_ttl"`
 	MaxRequestBytes int64    `yaml:"max_request_bytes"`
 	// DefaultServer is served at /mcp and used by `stdio` without --server.
 	// Defaults to the only server when exactly one is configured.
 	DefaultServer string `yaml:"default_server"`
 
-	Log     LogConfig                `yaml:"log"`
-	Stdio   StdioFrontendConfig      `yaml:"stdio"`
-	Secrets map[string]SecretConfig  `yaml:"secrets"`
-	Servers map[string]*ServerConfig `yaml:"servers"`
+	Log         LogConfig                `yaml:"log"`
+	Stdio       StdioFrontendConfig      `yaml:"stdio"`
+	ClientOAuth ClientOAuthConfig        `yaml:"client_oauth"`
+	Secrets     map[string]SecretConfig  `yaml:"secrets"`
+	Servers     map[string]*ServerConfig `yaml:"servers"`
 
 	allowedHosts map[string]bool
 }
@@ -107,6 +114,17 @@ type ServerConfig struct {
 	// MaxSessions bounds concurrent client sessions (each stdio session is
 	// a separate child process).
 	MaxSessions int `yaml:"max_sessions"`
+
+	// ClientAuth is how MCP clients authenticate to this endpoint:
+	//   none        - no authentication (loopback is the boundary)
+	//   local_token - Authorization: Bearer <local_token>
+	//   oauth       - OAuth 2 tokens issued by the gateway itself; the
+	//                 upstream login runs inside the client's OAuth flow
+	// Default: local_token when local_token is set, else none.
+	ClientAuth string `yaml:"client_auth"`
+	// LoginPrompt is how the client learns that an upstream OAuth login is
+	// needed: auto | elicitation | challenge | error (see docs/client-login.md).
+	LoginPrompt string `yaml:"login_prompt"`
 
 	Files            FilesConfig       `yaml:"files"`
 	ToolDescriptions map[string]string `yaml:"tool_descriptions"`
@@ -214,15 +232,19 @@ func (c *Config) finalize() error {
 	}
 	c.PublicBaseURL = strings.TrimRight(c.PublicBaseURL, "/")
 	c.Stdio.PublicBaseURL = strings.TrimRight(c.Stdio.PublicBaseURL, "/")
+	if c.LoginBaseURL == "" {
+		c.LoginBaseURL = c.PublicBaseURL
+	}
+	c.LoginBaseURL = strings.TrimRight(c.LoginBaseURL, "/")
 
 	c.allowedHosts = map[string]bool{"localhost": true, "127.0.0.1": true, "::1": true}
-	for _, u := range []string{c.PublicBaseURL, c.Stdio.PublicBaseURL} {
+	for _, u := range []string{c.PublicBaseURL, c.Stdio.PublicBaseURL, c.LoginBaseURL} {
 		if u == "" {
 			continue
 		}
 		pu, err := url.Parse(u)
 		if err != nil || pu.Host == "" || (pu.Scheme != "http" && pu.Scheme != "https") {
-			return fmt.Errorf("public_base_url %q must be an absolute http(s) URL", u)
+			return fmt.Errorf("public_base_url/login_base_url %q must be an absolute http(s) URL", u)
 		}
 		c.allowedHosts[strings.ToLower(pu.Hostname())] = true
 	}
@@ -246,6 +268,16 @@ func (c *Config) finalize() error {
 		if err := s.finalize(name); err != nil {
 			return err
 		}
+	}
+	usesClientOAuth := false
+	for name, s := range c.Servers {
+		if err := s.finalizeClientAuth(name, c.LocalToken != ""); err != nil {
+			return err
+		}
+		usesClientOAuth = usesClientOAuth || s.ClientAuth == "oauth"
+	}
+	if err := c.ClientOAuth.finalize(usesClientOAuth); err != nil {
+		return err
 	}
 	if c.DefaultServer == "" && len(c.Servers) == 1 {
 		for name := range c.Servers {
@@ -338,6 +370,35 @@ func (s *ServerConfig) finalize(name string) error {
 				s.ToolDescriptions[k] = v
 			}
 		}
+	}
+	return nil
+}
+
+func (s *ServerConfig) finalizeClientAuth(name string, haveLocalToken bool) error {
+	switch s.ClientAuth {
+	case "":
+		s.ClientAuth = "none"
+		if haveLocalToken {
+			s.ClientAuth = "local_token"
+		}
+	case "none", "oauth":
+	case "local_token":
+		if !haveLocalToken {
+			return fmt.Errorf("server %q: client_auth local_token needs local_token", name)
+		}
+	default:
+		return fmt.Errorf("server %q: client_auth must be none, local_token or oauth", name)
+	}
+	switch s.LoginPrompt {
+	case "":
+		s.LoginPrompt = "auto"
+	case "auto", "elicitation", "error":
+	case "challenge":
+		if s.ClientAuth != "oauth" {
+			return fmt.Errorf("server %q: login_prompt challenge needs client_auth oauth", name)
+		}
+	default:
+		return fmt.Errorf("server %q: login_prompt must be auto, elicitation, challenge or error", name)
 	}
 	return nil
 }

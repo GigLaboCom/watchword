@@ -16,6 +16,9 @@ Claude Code ── stdio ────▶ watchword-gateway stdio        ┘     
 - **OAuth refresh делает шлюз.** Логин нужен один раз. Дальше шлюз сам обновляет
   токены, сохраняет новый refresh-токен при ротации и делит хранилище токенов
   между процессами.
+- **Логин из Claude Code.** Если upstream-логин нужен, шлюз может выступить
+  OAuth-сервером для Claude Code (`/mcp` → Authenticate), предложить ссылку через
+  URL elicitation или вернуть ошибку со ссылкой. Выбирается для каждого сервера.
 - **Presigned S3 URL Watchword заменяются** на локальные ссылки `/f/<id>`, а байты
   файла шлюз передаёт сам.
 - **stdio в обе стороны.** Клиент может запускать шлюз как stdio-процесс, а шлюз
@@ -46,6 +49,7 @@ claude mcp list   # watchword: http://127.0.0.1:3001/mcp/watchword (HTTP) - ✔ 
 | [Развёртывание и проброс](docs/deployment.md) | хост (launchd, systemd), Docker, devcontainer, SSH и Kubernetes, stdio |
 | [Настройка Claude Code](docs/claude-code.md) | `claude mcp add`, `.mcp.json`, песочница, защита конфига шлюза |
 | [OAuth 2](docs/oauth.md) | discovery, логин, refresh и ротация, Auth0, Keycloak |
+| [Логин из Claude Code](docs/client-login.md) | шлюз как OAuth-сервер для Claude Code, URL elicitation, ошибка со ссылкой |
 | [stdio-серверы](docs/stdio-servers.md) | секреты через env, жизненный цикл процессов |
 | [Файловые ссылки](docs/files.md) | что видит модель, режимы, лимиты |
 | [Безопасность](docs/security.md) | модель угроз, чек-лист |

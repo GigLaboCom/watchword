@@ -201,6 +201,9 @@ Documentation (in Russian) lives in [`gateway/docs/`](gateway/docs/README.md):
 - [Configuration reference with a full example](gateway/docs/configuration.md)
 - [Deployment: host, Docker, devcontainer, SSH/Kubernetes, stdio](gateway/docs/deployment.md)
 - [Claude Code setup](gateway/docs/claude-code.md) and [OAuth 2](gateway/docs/oauth.md)
+- [Logging in from Claude Code](gateway/docs/client-login.md): the gateway as an
+  OAuth server for Claude Code (`/mcp` → Authenticate), URL elicitation, or an
+  error with the login link
 - [Security](gateway/docs/security.md) and [troubleshooting](gateway/docs/troubleshooting.md)
 
 ## MCP tools

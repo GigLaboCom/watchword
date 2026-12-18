@@ -16,8 +16,8 @@
 
 Один шлюз на команду разработки обслуживает пять серверов:
 
-- **watchword** — Watchword с OAuth: вход один раз, refresh делает шлюз, файловые
-  ссылки подменяются;
+- **watchword** — Watchword с OAuth: вход один раз прямо из Claude Code
+  (`client_auth: oauth`), refresh делает шлюз, файловые ссылки подменяются;
 - **reports** — HTTP-сервер с сервисным OAuth-аккаунтом (`client_credentials`);
 - **internal** — HTTP-сервер со статическим токеном из Keychain;
 - **github** — stdio-сервер GitHub с токеном из 1Password;
@@ -33,6 +33,7 @@ listen: "127.0.0.1:3001"                  # только loopback
 public_base_url: "http://127.0.0.1:3001"  # куда ведут файловые ссылки для модели
 allowed_hosts: ["watchword-gw"]           # шлюз доступен и по имени в Docker-сети
 local_token: "${secret:gw_local}"         # Claude Code шлёт его в Authorization
+login_base_url: "http://127.0.0.1:3001"   # ссылки на логин — для браузера на хосте
 
 # ── Сессии и лимиты ─────────────────────────────────────────────────────────
 session_idle_ttl: "1h"
@@ -45,6 +46,11 @@ log:
 
 stdio:                                    # для `watchword-gateway stdio`
   files_listen: "127.0.0.1:0"
+
+client_oauth:                             # шлюз как OAuth-сервер для client_auth: oauth
+  key_file: "~/.config/watchword-gateway/client-oauth.key"
+  access_token_ttl: "1h"
+  refresh_token_ttl: "720h"
 
 # ── Секреты: по одному источнику на каждый ─────────────────────────────────
 secrets:
@@ -85,6 +91,8 @@ servers:
     url: "https://watchword.example.com/mcp"
     headers:
       Authorization: "Bearer ${secret:watchword}"
+    client_auth: oauth                    # вместо local_token: /mcp → Authenticate
+    login_prompt: auto                    # по умолчанию; см. client-login.md
     files:
       rewrite: true                       # presigned S3 → http://127.0.0.1:3001/f/<id>
       mode: auto                          # direct | upstream_proxy | auto
@@ -119,10 +127,12 @@ servers:
     dir: "/tmp"
 ```
 
-Подключение в Claude Code, по записи на сервер:
+Подключение в Claude Code, по записи на сервер. У `watchword` нет заголовка:
+Claude Code сам получит токен у шлюза (`/mcp` → Authenticate):
 
 ```bash
-for s in watchword reports internal github shared_fs; do
+claude mcp add --transport http watchword http://127.0.0.1:3001/mcp/watchword
+for s in reports internal github shared_fs; do
   claude mcp add --transport http "$s" "http://127.0.0.1:3001/mcp/$s" \
     --header 'Authorization: Bearer ${WATCHWORD_GW_LOCAL_TOKEN}'
 done
@@ -130,7 +140,8 @@ done
 
 | Что показано | Раздел |
 |---|---|
-| `listen`, `public_base_url`, `allowed_hosts`, `local_token`, лимиты, лог | [Верхний уровень](#верхний-уровень) |
+| `listen`, `public_base_url`, `allowed_hosts`, `local_token`, `login_base_url`, лимиты, лог | [Верхний уровень](#верхний-уровень) |
+| `client_auth`, `login_prompt`, `client_oauth.*` | [servers](#servers), [client_oauth](#client_oauth), [client-login.md](client-login.md) |
 | `${secret:…}`, `${env:…}` в `url`, `headers`, `args`, `client_secret`, `local_token` | [Шаблоны](#шаблоны) |
 | `oauth` (оба `grant`), `file`, `command` строкой и списком, `cache`, `env` | [secrets](#secrets), [oauth.md](oauth.md) |
 | HTTP- и stdio-серверы, `max_sessions`, `tool_descriptions`, `env_passthrough`, `dir` | [servers](#servers), [stdio-servers.md](stdio-servers.md) |
@@ -181,7 +192,8 @@ done
 | `public_base_url` | `http://<listen>`, где `0.0.0.0` и `::` заменяются на `127.0.0.1` | Базовый URL файловых ссылок для модели. Должен открываться оттуда, где работает Bash модели. |
 | `allowed_hosts` | — | Дополнительные значения заголовка `Host` (защита от DNS rebinding). `localhost`, `127.0.0.1`, `::1`, хост из `public_base_url` и хост из `listen` (кроме `0.0.0.0`) разрешены всегда. `"*"` отключает проверку. |
 | `allowed_origins` | — | Значения `Origin`, которым разрешено ходить в `/mcp` и `/f/`. Запросы без `Origin` (CLI-клиенты) проходят всегда. `"*"` разрешает любые. |
-| `local_token` | — | Если задан, клиент обязан слать `Authorization: Bearer <token>` на `/mcp`. Поддерживает шаблоны. См. [security.md](security.md#локальный-токен). |
+| `local_token` | — | Если задан, клиент обязан слать `Authorization: Bearer <token>` на `/mcp` (у серверов, где `client_auth` не переопределён). Поддерживает шаблоны. См. [security.md](security.md#локальный-токен). |
+| `login_base_url` | `public_base_url` | Базовый URL ссылок `…/oauth/login/<secret>` в сообщениях о необходимости логина. Ссылку открывает браузер пользователя, поэтому в devcontainer это обычно опубликованный порт хоста. Хост автоматически попадает в `allowed_hosts`. См. [client-login.md](client-login.md#login_base_url). |
 | `session_idle_ttl` | `30m` | Сессия клиента закрывается после такого простоя. Проверка раз в минуту. |
 | `max_request_bytes` | `67108864` (64 MiB) | Лимит тела одного MCP-запроса. `store_entry` может нести большой payload. |
 | `default_server` | имя сервера, если он один | Сервер, который отдаётся на `/mcp` и в `stdio` без `--server`. |
@@ -189,6 +201,7 @@ done
 | `log.format` | `text` | `text` или `json`. Лог всегда идёт в stderr. |
 | `stdio.files_listen` | `127.0.0.1:0` | В режиме `stdio`: адрес HTTP-листенера для файловых ссылок. `0` означает случайный порт. |
 | `stdio.public_base_url` | `http://<фактический адрес files_listen>` | В режиме `stdio`: базовый URL файловых ссылок. |
+| `client_oauth` | см. [ниже](#client_oauth) | Шлюз как OAuth-сервер для клиентов серверов с `client_auth: oauth`. |
 
 Длительности пишутся строками в формате Go: `90s`, `15m`, `1h30m`.
 
@@ -223,8 +236,31 @@ servers:
 | `max_sessions` | число | `16` | Сколько сессий клиентов одновременно. Для `stdio` это и число процессов. Сверх лимита — HTTP 503. |
 | `files` | объект | см. ниже | Подмена файловых ссылок Watchword. |
 | `tool_descriptions` | map | — | Описания инструментов в `tools/list`, которые увидит модель. Перекрывают описания upstream. |
+| `client_auth` | `none` \| `local_token` \| `oauth` | `local_token`, если задан глобальный `local_token`, иначе `none` | Как клиент входит на `/mcp/<name>`. `oauth` — шлюз выдаёт клиенту свои OAuth-токены, и логин в upstream запускается из Claude Code. См. [client-login.md](client-login.md#client_auth). |
+| `login_prompt` | `auto` \| `elicitation` \| `challenge` \| `error` | `auto` | Как сообщить клиенту, что нужен логин в upstream: 401-challenge, URL elicitation или ошибка со ссылкой. `challenge` требует `client_auth: oauth`. См. [client-login.md](client-login.md#login_prompt). |
 
 Подробно про stdio — в [stdio-servers.md](stdio-servers.md).
+
+## client_oauth
+
+Используется, только если хотя бы у одного сервера `client_auth: oauth`. Тогда
+шлюз публикует OAuth metadata и эндпоинты `/oauth/client/*` (см.
+[reference.md](reference.md#http-эндпоинты-serve)).
+
+```yaml
+client_oauth:
+  key_file: "~/.config/watchword-gateway/client-oauth.key"
+  access_token_ttl: "1h"
+  refresh_token_ttl: "720h"
+  redirect_hosts: []
+```
+
+| Ключ | По умолчанию | Описание |
+|---|---|---|
+| `key_file` | `<папка конфигов пользователя>/watchword-gateway/client-oauth.key` (на macOS `~/Library/Application Support/…`, на Linux `~/.config/…`) | Ключ HMAC, которым подписаны `client_id` и токены клиентов. Создаётся при первом использовании (0600). Удаление и перезапуск шлюза отзывают все выданные токены. `~/` в начале раскрывается. |
+| `access_token_ttl` | `1h` | Срок жизни access token клиента. |
+| `refresh_token_ttl` | `720h` (30 дней) | Срок жизни refresh-токена клиента. Refresh выдаёт новый, так что активный клиент не разлогинивается. |
+| `redirect_hosts` | — | Дополнительные хосты в redirect URI клиентов. Loopback (`localhost`, `127.0.0.1`, `::1`) разрешён всегда, с любым портом. |
 
 ## files
 

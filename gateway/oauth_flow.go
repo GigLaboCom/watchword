@@ -32,6 +32,10 @@ type pendingLogin struct {
 	verifier string
 	redirect string
 	created  time.Time
+	// done, when set, answers the browser after the callback instead of
+	// the default "Logged in" page (used to chain logins into the client
+	// OAuth flow).
+	done func(w http.ResponseWriter, r *http.Request, err error)
 }
 
 func NewLogins(secrets *Secrets) *Logins {
@@ -40,6 +44,12 @@ func NewLogins(secrets *Secrets) *Logins {
 
 // Start returns the authorization URL to open in a browser.
 func (l *Logins) Start(ctx context.Context, secret string) (string, error) {
+	return l.StartWith(ctx, secret, nil)
+}
+
+// StartWith is Start with a completion handler that answers the browser
+// once the callback has been processed (err is the login result).
+func (l *Logins) StartWith(ctx context.Context, secret string, done func(http.ResponseWriter, *http.Request, error)) (string, error) {
 	p := l.secrets.OAuth(secret)
 	if p == nil {
 		return "", fmt.Errorf("%q is not an oauth secret", secret)
@@ -82,7 +92,7 @@ func (l *Logins) Start(ctx context.Context, secret string) (string, error) {
 			delete(l.pending, k)
 		}
 	}
-	l.pending[state] = &pendingLogin{secret: secret, verifier: verifier, redirect: redirect, created: now}
+	l.pending[state] = &pendingLogin{secret: secret, verifier: verifier, redirect: redirect, created: now, done: done}
 	l.mu.Unlock()
 
 	sep := "?"
@@ -94,16 +104,29 @@ func (l *Logins) Start(ctx context.Context, secret string) (string, error) {
 
 // Callback finishes a login: exchanges the code and stores the tokens.
 func (l *Logins) Callback(ctx context.Context, state, code string) (string, error) {
+	pl, err := l.callback(ctx, state, code)
+	if pl == nil {
+		return "", err
+	}
+	return pl.secret, err
+}
+
+func (l *Logins) take(state string) *pendingLogin {
 	l.mu.Lock()
+	defer l.mu.Unlock()
 	pl := l.pending[state]
 	delete(l.pending, state)
-	l.mu.Unlock()
+	return pl
+}
+
+func (l *Logins) callback(ctx context.Context, state, code string) (*pendingLogin, error) {
+	pl := l.take(state)
 	if pl == nil {
-		return "", errors.New("unknown or expired login (state mismatch); start the login again")
+		return nil, errors.New("unknown or expired login (state mismatch); start the login again")
 	}
 	err := l.exchange(ctx, pl, code)
 	l.notify(pl.secret, err)
-	return pl.secret, err
+	return pl, err
 }
 
 func (l *Logins) exchange(ctx context.Context, pl *pendingLogin, code string) error {
@@ -174,24 +197,25 @@ func (l *Logins) Register(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("GET /oauth/callback", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
+		var pl *pendingLogin
+		var err error
 		if e := q.Get("error"); e != "" {
-			l.mu.Lock()
-			pl := l.pending[q.Get("state")]
-			delete(l.pending, q.Get("state"))
-			l.mu.Unlock()
-			err := fmt.Errorf("authorization server: %s %s", e, q.Get("error_description"))
+			pl = l.take(q.Get("state"))
+			err = fmt.Errorf("authorization server: %s %s", e, q.Get("error_description"))
 			if pl != nil {
 				l.notify(pl.secret, err)
 			}
-			writePage(w, http.StatusBadRequest, "Login failed", err.Error())
-			return
+		} else {
+			pl, err = l.callback(r.Context(), q.Get("state"), q.Get("code"))
 		}
-		secret, err := l.Callback(r.Context(), q.Get("state"), q.Get("code"))
-		if err != nil {
+		switch {
+		case pl != nil && pl.done != nil:
+			pl.done(w, r, err)
+		case err != nil:
 			writePage(w, http.StatusBadRequest, "Login failed", err.Error())
-			return
+		default:
+			writePage(w, http.StatusOK, "Logged in", fmt.Sprintf("watchword-gateway stored the tokens for %q and will refresh them itself. You can close this tab.", pl.secret))
 		}
-		writePage(w, http.StatusOK, "Logged in", fmt.Sprintf("watchword-gateway stored the tokens for %q and will refresh them itself. You can close this tab.", secret))
 	})
 }
 
