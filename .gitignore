@@ -3,6 +3,8 @@
 
 # Docs (generated specs)
 docs/
+# ...but the gateway's hand-written docs are tracked
+!gateway/docs/
 
 # Binary
 watchword

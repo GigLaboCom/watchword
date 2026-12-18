@@ -1,0 +1,18 @@
+# Сценарий E: без демона. Claude Code сам запускает шлюз как stdio-сервер:
+#   claude mcp add watchword -- watchword-gateway stdio --config /path/to/stdio.yaml
+# Файловые ссылки обслуживаются на случайном порту 127.0.0.1 в том же процессе.
+# OAuth-токены общие для всех процессов (token_store + файловая блокировка).
+secrets:
+  watchword:
+    oauth:
+      server: watchword
+      scopes: ["watchword:read", "watchword:write", "offline_access"]
+      redirect_uri: "http://127.0.0.1:3001/oauth/callback"   # для `watchword-gateway login watchword`
+
+servers:
+  watchword:
+    url: "https://watchword.example.com/mcp"
+    headers:
+      Authorization: "Bearer ${secret:watchword}"
+    files:
+      rewrite: true

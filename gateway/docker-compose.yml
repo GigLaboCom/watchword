@@ -1,0 +1,20 @@
+# Сценарий B: шлюз в Docker на машине разработчика.
+#   docker compose -f gateway/docker-compose.yml up -d --build
+#   open http://127.0.0.1:3001/oauth/login/watchword    # один раз, если OAuth
+#   claude mcp add --transport http watchword http://127.0.0.1:3001/mcp/watchword
+services:
+  watchword-gw:
+    build:
+      context: ..
+      dockerfile: gateway/Dockerfile
+    ports:
+      # Только loopback хоста. Не пишите "3001:3001": это откроет порт
+      # на всех интерфейсах, и кредами шлюза сможет пользоваться любой в сети.
+      - "127.0.0.1:3001:3001"
+    volumes:
+      - ./examples/docker.yaml:/etc/watchword-gateway/config.yaml:ro
+      - gw-tokens:/data/tokens
+    restart: unless-stopped
+
+volumes:
+  gw-tokens: {}

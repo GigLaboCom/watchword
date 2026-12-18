@@ -179,6 +179,33 @@ Or add to `~/.mcp.json`:
 }
 ```
 
+### Claude Code through a local gateway (remote server, credentials kept off the client)
+
+[`gateway/`](gateway/README.md) contains `watchword-gateway`, a local MCP proxy.
+Claude Code connects only to `http://127.0.0.1:3001/mcp/watchword` (or a Docker DNS
+name, or stdio), and the gateway adds the credentials on the way out: a static token,
+a command such as Keychain or 1Password, or OAuth 2 with the refresh done in the
+gateway. It also replaces the presigned S3 links in `upload_file`/`download_file`
+results with local `/f/<id>` links that it streams itself. It can proxy other MCP
+servers too, including stdio servers that get their secrets from it as env vars.
+
+```bash
+go build -o watchword-gateway ./gateway/cmd/watchword-gateway
+watchword-gateway serve --config gateway/examples/host.yaml
+claude mcp add --transport http watchword http://127.0.0.1:3001/mcp/watchword
+```
+
+Documentation (in Russian) lives in [`gateway/docs/`](gateway/docs/README.md):
+
+- [Getting started](gateway/docs/getting-started.md)
+- [Configuration reference with a full example](gateway/docs/configuration.md)
+- [Deployment: host, Docker, devcontainer, SSH/Kubernetes, stdio](gateway/docs/deployment.md)
+- [Claude Code setup](gateway/docs/claude-code.md) and [OAuth 2](gateway/docs/oauth.md)
+- [Logging in from Claude Code](gateway/docs/client-login.md): the gateway as an
+  OAuth server for Claude Code (`/mcp` → Authenticate), URL elicitation, or an
+  error with the login link
+- [Security](gateway/docs/security.md) and [troubleshooting](gateway/docs/troubleshooting.md)
+
 ## MCP tools
 
 ### Text entries
@@ -751,6 +778,7 @@ internal/mcp/             MCP server setup and tool handlers
 internal/worker/          Background expiration goroutine
 internal/health/          Health/status HTTP endpoints
 migrations/               Embedded SQL migrations (SQLite + PostgreSQL)
+gateway/                  watchword-gateway: local MCP proxy that injects credentials (docs: gateway/docs/)
 ```
 
 ## Brand assets
