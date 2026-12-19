@@ -1,0 +1,18 @@
+# Сценарий A: Claude Code и шлюз на одной машине (macOS/Linux), без Docker.
+#   watchword-gateway serve --config host.yaml
+#   claude mcp add --transport http watchword http://127.0.0.1:3001/mcp/watchword
+listen: "127.0.0.1:3001"
+public_base_url: "http://127.0.0.1:3001"
+
+secrets:
+  watchword_token:
+    # Токен лежит в Keychain: security add-generic-password -s watchword-gw -a "$USER" -w
+    command: "security find-generic-password -s watchword-gw -w"
+
+servers:
+  watchword:
+    url: "https://watchword.example.com/mcp"
+    headers:
+      Authorization: "Bearer ${secret:watchword_token}"
+    files:
+      rewrite: true

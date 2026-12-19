@@ -1,0 +1,25 @@
+# Сценарий C: Claude Code в devcontainer, шлюз — соседний сервис в той же
+# Docker-сети (см. devcontainer-compose.yml). Секреты есть только в контейнере шлюза.
+#   claude mcp add --transport http watchword http://watchword-gw:3001/mcp/watchword
+# Логин без браузерного redirect (порт шлюза наружу не опубликован), на хосте:
+#   docker exec -it "$(docker ps -qf name=watchword-gw)" watchword-gateway login --device watchword
+public_base_url: "http://watchword-gw:3001"
+
+secrets:
+  watchword:
+    oauth:
+      # Keycloak: у клиента включите "OAuth 2.0 Device Authorization Grant".
+      # aud в токене задаёт Audience mapper на стороне Keycloak, параметр
+      # audience здесь не нужен. offline_access — чтобы refresh пережил SSO-сессию.
+      issuer: "https://auth.example.com/realms/dev"
+      client_id: "watchword-gateway"
+      scopes: ["openid", "offline_access", "watchword:read", "watchword:write"]
+      token_store: /data/tokens/watchword.json
+
+servers:
+  watchword:
+    url: "https://watchword.example.com/mcp"
+    headers:
+      Authorization: "Bearer ${secret:watchword}"
+    files:
+      rewrite: true
