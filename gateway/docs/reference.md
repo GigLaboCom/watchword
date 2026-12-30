@@ -39,13 +39,14 @@ watchword-gateway version
 `--url` заменяет файл конфигурации во всех командах:
 
 ```
-watchword-gateway stdio --url URL [--server NAME] [--rewrite-files]
+watchword-gateway stdio (--url URL | --url-env NAME) [--server NAME] [--rewrite-files]
     [--token-file FILE | --token-env NAME | --token-command CMD | --oauth [--scopes "A B"]]
 ```
 
 | Флаг | Что делает |
 |---|---|
 | `--url` | MCP-адрес сервера. Вместе с `--config` — ошибка, а `WATCHWORD_GW_CONFIG` он перекрывает. |
+| `--url-env` | То же, но адрес берётся из переменной окружения с этим именем. Тогда его нет ни в настройках клиента, ни в списке процессов, ни в ошибках. |
 | `--server` | Имя сервера, по умолчанию `watchword`. |
 | `--token-file` | Файл с bearer-токеном. Перечитывается при каждом запросе. |
 | `--token-env` | Имя переменной окружения с токеном. |

@@ -25,7 +25,7 @@ Usage:
   watchword-gateway version
 
 One HTTP server without a config file (all commands):
-  watchword-gateway stdio --url URL [--server NAME] [--rewrite-files]
+  watchword-gateway stdio (--url URL | --url-env NAME) [--server NAME] [--rewrite-files]
       [--token-file FILE | --token-env NAME | --token-command CMD | --oauth [--scopes "A B"]]
 
 serve   HTTP frontend: MCP at /mcp/<server> (and /mcp for the default server),
@@ -64,6 +64,7 @@ func main() {
 	device := fs.Bool("device", false, "use the device flow instead of a browser redirect (login)")
 	var quick gateway.QuickOptions
 	fs.StringVar(&quick.URL, "url", "", "MCP URL of one server, instead of a config file")
+	fs.StringVar(&quick.URLEnv, "url-env", "", "like --url: environment variable holding the URL")
 	fs.StringVar(&quick.TokenFile, "token-file", "", "with --url: file holding the bearer token")
 	fs.StringVar(&quick.TokenEnv, "token-env", "", "with --url: environment variable holding the bearer token")
 	fs.StringVar(&quick.TokenCommand, "token-command", "", "with --url: shell command printing the bearer token")
@@ -92,7 +93,7 @@ func main() {
 		err = gw.Check(ctx, os.Stdout)
 	case "login":
 		secret := fs.Arg(0)
-		if fs.NArg() == 0 && quick.URL != "" {
+		if fs.NArg() == 0 && (quick.URL != "" || quick.URLEnv != "") {
 			secret = cfg.DefaultServer // the only secret, named after the server
 		}
 		if secret == "" || fs.NArg() > 1 {
@@ -117,7 +118,7 @@ func main() {
 func loadConfig(fs *flag.FlagSet, path, server string, quick gateway.QuickOptions, ov gateway.Overrides) (*gateway.Config, error) {
 	given := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
-	if !given["url"] {
+	if !given["url"] && !given["url-env"] {
 		for _, name := range []string{"token-file", "token-env", "token-command", "oauth", "scopes", "rewrite-files"} {
 			if given[name] {
 				return nil, fmt.Errorf("--%s needs --url", name)

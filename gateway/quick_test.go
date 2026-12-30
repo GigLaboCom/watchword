@@ -62,4 +62,17 @@ func TestQuickConfigOAuth(t *testing.T) {
 	if got := one.loginCommand("watchword"); got != want {
 		t.Errorf("login command\n got %s\nwant %s", got, want)
 	}
+
+	t.Setenv("TEST_WW_URL", "https://one.example/mcp")
+	cfg, err := QuickConfig(QuickOptions{URLEnv: "TEST_WW_URL", OAuth: true}, Overrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hidden := cfg.Secrets["watchword"].OAuth
+	if got := hidden.loginCommand("watchword"); got != `watchword-gateway login --url-env 'TEST_WW_URL' --oauth` {
+		t.Errorf("the login command must name the variable, not the address: %s", got)
+	}
+	if hidden.TokenStore != one.TokenStore {
+		t.Error("the same server must use the same login however its URL is given")
+	}
 }

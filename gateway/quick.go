@@ -15,7 +15,11 @@ import (
 // are visible to other processes and stay in the MCP client's config.
 type QuickOptions struct {
 	Name string // server and secret name; default "watchword"
-	URL  string
+
+	// Exactly one of these. URLEnv names an environment variable, so that
+	// the address is not in the command line and in the client's settings.
+	URL    string
+	URLEnv string
 
 	// At most one of these; none means the server needs no credentials.
 	TokenFile    string
@@ -29,6 +33,16 @@ type QuickOptions struct {
 
 // QuickConfig builds the config that the options stand for.
 func QuickConfig(q QuickOptions, ov Overrides) (*Config, error) {
+	urlArg := "--url " + shellQuote(q.URL)
+	if q.URLEnv != "" {
+		if q.URL != "" {
+			return nil, errors.New("use either --url or --url-env")
+		}
+		if q.URL = strings.TrimSpace(os.Getenv(q.URLEnv)); q.URL == "" {
+			return nil, fmt.Errorf("--url-env: environment variable %s is empty", q.URLEnv)
+		}
+		urlArg = "--url-env " + shellQuote(q.URLEnv)
+	}
 	if q.URL == "" {
 		return nil, errors.New("--url is missing")
 	}
@@ -44,7 +58,7 @@ func QuickConfig(q QuickOptions, ov Overrides) (*Config, error) {
 		if err != nil {
 			return nil, err
 		}
-		args := "--url " + shellQuote(q.URL) + " --oauth"
+		args := urlArg + " --oauth"
 		if q.Name != "watchword" {
 			args += " --server " + shellQuote(q.Name)
 		}
@@ -58,8 +72,9 @@ func QuickConfig(q QuickOptions, ov Overrides) (*Config, error) {
 	}
 
 	cfg := &Config{Servers: map[string]*ServerConfig{q.Name: {
-		URL:   q.URL,
-		Files: FilesConfig{Rewrite: q.RewriteFiles},
+		URL:      q.URL,
+		Files:    FilesConfig{Rewrite: q.RewriteFiles},
+		urlShown: q.URLEnv == "",
 	}}}
 	if q.TokenFile != "" || q.TokenEnv != "" || q.TokenCommand != "" || q.OAuth {
 		if secret.validate() != nil {

@@ -441,6 +441,9 @@ func (u *httpUpstream) do(ctx context.Context, method string, body []byte, sid s
 func (u *httpUpstream) fail(m rpcMsg, kind msgKind, text string) {
 	u.log.Warn("upstream request failed", "method", m.Method, "error", text)
 	if kind == kindRequest {
+		if !u.rt.cfg.urlShown {
+			text = hideAddress(text, u.rt.cfg.URL)
+		}
 		u.emit(errorResponse(m.ID, codeGatewayError, text))
 	}
 }

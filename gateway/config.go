@@ -114,6 +114,9 @@ type ServerConfig struct {
 	// http
 	URL     string            `yaml:"url"`
 	Headers map[string]string `yaml:"headers"`
+	// urlShown: the client has the URL in its own settings (--url), so
+	// errors may name it.
+	urlShown bool
 
 	// stdio
 	Command        string            `yaml:"command"`

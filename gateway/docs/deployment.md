@@ -219,7 +219,8 @@ claude mcp add watchword -- watchword-gateway stdio \
 Вместо `--token-file` можно указать `--token-env`, `--token-command` или
 `--oauth` (все флаги — в [reference.md](reference.md#один-сервер-без-конфига)).
 Разница с конфигом: адрес Watchword виден в настройках Claude Code и в
-`claude mcp list`. Если он должен остаться только у шлюза, берите `--config`.
+`claude mcp list`. Если он не должен там появляться, передайте его переменной
+окружения (`--url-env WATCHWORD_URL`) или берите `--config`.
 
 - Claude Code запускает шлюз дочерним процессом, по одному на сессию. Каждый
   процесс открывает свою сессию к upstream.
@@ -270,7 +271,8 @@ claude mcp add watchword -- watchword-gateway stdio \
   --url https://watchword.example.com/mcp --token-file /run/secrets/watchword_token
 ```
 
-Токен при этом лежит в контейнере, и Bash модели может его прочитать. Если это
+Токен и адрес при этом лежат в контейнере, и Bash модели может их прочитать, даже
+если адрес передан через `--url-env` или конфиг. Если это
 не подходит, берите [вариант C](#c-claude-code-в-devcontainer): там токены только у
 контейнера шлюза.
 

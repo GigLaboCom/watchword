@@ -154,17 +154,17 @@ func (fs *FileStore) download(w http.ResponseWriter, r *http.Request, t *fileTic
 	}
 	resp, err := fetch(t.url)
 	if err != nil && t.fallback != "" && r.Context().Err() == nil {
-		fs.log.Warn("storage unreachable, using upstream proxy", "error", err)
+		fs.log.Warn("storage unreachable, using upstream proxy", "error", withoutURL(err))
 		resp, err = fetch(t.fallback)
 	}
 	if err != nil {
-		http.Error(w, "storage unreachable: "+err.Error(), http.StatusBadGateway)
+		http.Error(w, "storage unreachable: "+hideAddress(withoutURL(err), t.Direct, t.Proxy), http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
 		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		http.Error(w, fmt.Sprintf("storage returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(snippet))), http.StatusBadGateway)
+		http.Error(w, fmt.Sprintf("storage returned HTTP %d: %s", resp.StatusCode, hideAddress(strings.TrimSpace(string(snippet)), t.Direct, t.Proxy)), http.StatusBadGateway)
 		return
 	}
 	for _, h := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "ETag", "Last-Modified", "Content-Disposition"} {
@@ -235,13 +235,13 @@ func (fs *FileStore) upload(w http.ResponseWriter, r *http.Request, t *fileTicke
 	}
 	resp, err := fs.client.Do(req)
 	if err != nil {
-		http.Error(w, "storage unreachable: "+err.Error(), http.StatusBadGateway)
+		http.Error(w, "storage unreachable: "+hideAddress(withoutURL(err), t.Direct, t.Proxy), http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
 		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		http.Error(w, fmt.Sprintf("storage returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(snippet))), http.StatusBadGateway)
+		http.Error(w, fmt.Sprintf("storage returned HTTP %d: %s", resp.StatusCode, hideAddress(strings.TrimSpace(string(snippet)), t.Direct, t.Proxy)), http.StatusBadGateway)
 		return
 	}
 	fs.log.Info("upload done", "file", t.Filename, "bytes", length)

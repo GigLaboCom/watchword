@@ -95,6 +95,7 @@ go test -race ./gateway/...
 - `session.go` — маршрутизация и порядок сообщений;
 - `gateway.go` — HTTP- и stdio-фронтенды;
 - `offline.go` — старт `stdio` без upstream;
+- `hide_address.go` — убирает адрес сервера из ошибок для клиента;
 - `quick.go` — запуск с `--url` вместо конфига;
 - `rewrite.go`, `files.go` — файловые ссылки;
 - `secrets.go`, `oauth.go`, `oauth_flow.go` — креды.
