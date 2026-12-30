@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 )
@@ -47,6 +46,14 @@ type httpUpstream struct {
 	initOK     bool // notifications/initialized was accepted
 	reinitMu   sync.Mutex
 	closeOnce  sync.Once
+
+	// Offline start (offline.go). off is nil when it is not used; the
+	// other fields are guarded by mu.
+	off         *offlineStart
+	offline     bool // no upstream session yet; requests go to answerOffline
+	servedCache bool // the client's initialize was answered from the cache
+	initAnswer  json.RawMessage
+	attempt     *connectAttempt
 }
 
 func newHTTPUpstream(rt *serverRuntime) *httpUpstream {
@@ -96,6 +103,7 @@ func (u *httpUpstream) Send(ctx context.Context, msg json.RawMessage) error {
 		if !u.initSent {
 			u.initSent, isInit = true, true
 			u.initMsg, u.initID = msg, idKey(m.ID)
+			u.offline = u.off != nil && u.off.cache.usable()
 		}
 		u.mu.Unlock()
 	}
@@ -118,6 +126,14 @@ func (u *httpUpstream) Send(ctx context.Context, msg json.RawMessage) error {
 		return errClosed
 	}
 	if kind != kindRequest {
+		u.mu.Lock()
+		skip := u.offline || (u.initOK && m.Method == "notifications/initialized")
+		u.mu.Unlock()
+		if skip {
+			// Nobody to tell yet, or the gateway has told it already.
+			u.wg.Done()
+			return nil
+		}
 		// Notifications and responses are delivered before Send returns, so
 		// the client's order is kept: the HTTP frontend answers 202 (and the
 		// stdio frontend reads the next line) only after the upstream has
@@ -129,6 +145,15 @@ func (u *httpUpstream) Send(ctx context.Context, msg json.RawMessage) error {
 	}
 	go func() {
 		defer u.wg.Done()
+		if u.isOffline() {
+			if isInit {
+				u.startOrServeCache(m)
+				return
+			}
+			if u.answerOffline(m) {
+				return
+			}
+		}
 		u.post(msg, m, kind, isInit)
 	}()
 	return nil
@@ -148,7 +173,7 @@ func (u *httpUpstream) post(msg json.RawMessage, m rpcMsg, kind msgKind, isInit 
 		resp, err := u.do(u.ctx, http.MethodPost, msg, sid, nil)
 		if err != nil {
 			if u.ctx.Err() == nil {
-				u.fail(m, kind, fmt.Sprintf("cannot call upstream %q: %v", u.rt.name, err))
+				u.fail(m, kind, u.describe(err))
 			}
 			return
 		}
@@ -191,8 +216,7 @@ func (u *httpUpstream) post(msg json.RawMessage, m rpcMsg, kind msgKind, isInit 
 func (u *httpUpstream) handleResponse(resp *http.Response, m rpcMsg, kind msgKind) bool {
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		u.fail(m, kind, fmt.Sprintf("upstream %q returned HTTP %d: %s", u.rt.name, resp.StatusCode, strings.TrimSpace(string(snippet))))
+		u.fail(m, kind, u.statusError(resp).Error())
 		return false
 	}
 	if resp.StatusCode == http.StatusAccepted || kind != kindRequest {
@@ -205,10 +229,16 @@ func (u *httpUpstream) handleResponse(resp *http.Response, m rpcMsg, kind msgKin
 	ingest := func(raw []byte) {
 		raw = compactJSON(raw)
 		rm, k := classify(raw)
-		if k == kindResponse && idKey(rm.ID) == want {
-			answered = true
-		}
+		isAnswer := k == kindResponse && idKey(rm.ID) == want
+		answered = answered || isAnswer
 		u.noteInitResult(rm, k)
+		if isAnswer && len(rm.Result) > 0 && u.off != nil {
+			// Before the client has it: it may stop this process next.
+			if m.Method == "initialize" {
+				u.off.cache.noteInitialize(rm.Result)
+			}
+			u.off.cache.noteList(m, rm.Result)
+		}
 		u.emit(raw)
 	}
 
@@ -259,12 +289,7 @@ func (u *httpUpstream) noteInitResult(m rpcMsg, k msgKind) {
 	if idKey(m.ID) != u.initID || u.protocol != "" {
 		return
 	}
-	var r struct {
-		ProtocolVersion string `json:"protocolVersion"`
-	}
-	if json.Unmarshal(m.Result, &r) == nil {
-		u.protocol = r.ProtocolVersion
-	}
+	u.protocol = protocolOf(m.Result)
 }
 
 // reinit opens a new upstream session after the old one was lost.
@@ -284,32 +309,15 @@ func (u *httpUpstream) reinit(oldSID string) error {
 
 	ctx, cancel := context.WithTimeout(u.ctx, 30*time.Second)
 	defer cancel()
-	resp, err := u.do(ctx, http.MethodPost, initMsg, "", nil)
+	newSID, _, err := u.openSession(ctx, initMsg)
 	if err != nil {
 		return err
-	}
-	if resp.StatusCode == http.StatusUnauthorized {
-		drain(resp)
-		u.rt.invalidateCreds()
-		if resp, err = u.do(ctx, http.MethodPost, initMsg, "", nil); err != nil {
-			return err
-		}
-	}
-	newSID := resp.Header.Get("Mcp-Session-Id")
-	drain(resp)
-	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("initialize returned HTTP %d", resp.StatusCode)
 	}
 	u.mu.Lock()
 	u.sessionID = newSID
 	u.mu.Unlock()
-
-	resp, err = u.do(ctx, http.MethodPost, json.RawMessage(initializedNotification), newSID, nil)
-	if err != nil {
-		return err
-	}
-	drain(resp)
-	return nil
+	_, protocol := u.session()
+	return u.sendInitialized(ctx, newSID, protocol)
 }
 
 // OpenStream allows the GET stream once the session is initialized.

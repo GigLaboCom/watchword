@@ -46,6 +46,7 @@ log:
 
 stdio:                                    # для `watchword-gateway stdio`
   files_listen: "127.0.0.1:0"
+  connect_timeout: "10s"                  # потом старт из запомненных ответов
 
 client_oauth:                             # шлюз как OAuth-сервер для client_auth: oauth
   key_file: "~/.config/watchword-gateway/client-oauth.key"
@@ -201,6 +202,9 @@ done
 | `log.format` | `text` | `text` или `json`. Лог всегда идёт в stderr. |
 | `stdio.files_listen` | `127.0.0.1:0` | В режиме `stdio`: адрес HTTP-листенера для файловых ссылок. `0` означает случайный порт. |
 | `stdio.public_base_url` | `http://<фактический адрес files_listen>` | В режиме `stdio`: базовый URL файловых ссылок. |
+| `stdio.offline_start` | `true` | В режиме `stdio`: если HTTP-сервер недоступен при старте, отвечать клиенту из запомненных описаний и подключиться при первом вызове. См. [deployment.md](deployment.md#старт-без-связи-с-сервером). |
+| `stdio.cache_dir` | `<кеш пользователя>/watchword-gateway` | Где хранить запомненные ответы. Кеш пользователя: macOS — `~/Library/Caches`, Linux — `$XDG_CACHE_HOME` или `~/.cache`. `~/` в начале раскрывается. |
+| `stdio.connect_timeout` | `10s` | Сколько ждать сервер, если ответ уже запомнен: при старте и при вызове инструмента. Держите меньше, чем таймаут запуска у клиента (у Claude Code — `MCP_TIMEOUT`). |
 | `client_oauth` | см. [ниже](#client_oauth) | Шлюз как OAuth-сервер для клиентов серверов с `client_auth: oauth`. |
 
 Длительности пишутся строками в формате Go: `90s`, `15m`, `1h30m`.

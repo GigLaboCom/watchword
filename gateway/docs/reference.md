@@ -34,6 +34,39 @@ watchword-gateway version
 
 Явно указанный флаг важнее переменной окружения, а оба — важнее значения в файле.
 
+### Один сервер без конфига
+
+`--url` заменяет файл конфигурации во всех командах:
+
+```
+watchword-gateway stdio --url URL [--server NAME] [--rewrite-files]
+    [--token-file FILE | --token-env NAME | --token-command CMD | --oauth [--scopes "A B"]]
+```
+
+| Флаг | Что делает |
+|---|---|
+| `--url` | MCP-адрес сервера. Вместе с `--config` — ошибка, а `WATCHWORD_GW_CONFIG` он перекрывает. |
+| `--server` | Имя сервера, по умолчанию `watchword`. |
+| `--token-file` | Файл с bearer-токеном. Перечитывается при каждом запросе. |
+| `--token-env` | Имя переменной окружения с токеном. |
+| `--token-command` | Команда для `/bin/sh -c`, которая печатает токен. |
+| `--oauth` | OAuth-логин. Сервер авторизации шлюз находит сам, клиента регистрирует динамически. Если IdP так не умеет, нужен конфиг с `client_id`. |
+| `--scopes` | Scopes для `--oauth`, через пробел или запятую. |
+| `--rewrite-files` | То же, что `files.rewrite: true`. |
+
+Флага для самого токена нет намеренно: аргументы видны в списке процессов и
+остаются в настройках клиента. Без токена и без `--oauth` запросы уходят без
+`Authorization`.
+
+Логин для `--oauth` — с теми же флагами, имя секрета не нужно:
+
+```bash
+watchword-gateway login --url https://watchword.example.com/mcp --oauth --scopes "offline_access"
+```
+
+Токены хранятся отдельно для каждого адреса, поэтому логин из файла конфигурации
+здесь не подхватится.
+
 ## HTTP-эндпоинты (`serve`)
 
 Все эндпоинты проверяют заголовок `Host`. Все, кроме `GET /oauth/…`, проверяют и
@@ -84,7 +117,9 @@ watchword-gateway version
 
 Ошибки HTTP-upstream, в том числе при самом `initialize`, приходят не HTTP-кодом,
 а ответом JSON-RPC с кодом `-32000` и понятным текстом. Например: `upstream "watchword"
-returned HTTP 500: …` или `cannot call upstream "watchword": …`.
+returned HTTP 500: …` или `cannot call upstream "watchword": …`. Если в конце стоит
+`Nothing was sent to the server; try again later`, вызов до сервера не дошёл и
+его можно спокойно повторить.
 
 Если нужен логин в upstream, ответ зависит от `login_prompt`
 ([client-login.md](client-login.md#login_prompt)):

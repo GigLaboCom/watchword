@@ -57,6 +57,18 @@ type OAuthConfig struct {
 	TokenStore string `yaml:"token_store"`
 	// RefreshSkew: refresh this long before the access token expires.
 	RefreshSkew Duration `yaml:"refresh_skew"`
+
+	// loginArgs are the arguments the login command needs instead of a
+	// config file (quick.go).
+	loginArgs string
+}
+
+// loginCommand is what a user runs to log in from a terminal.
+func (o *OAuthConfig) loginCommand(secret string) string {
+	if o.loginArgs != "" {
+		return "watchword-gateway login " + o.loginArgs
+	}
+	return "watchword-gateway login " + secret
 }
 
 func (o *OAuthConfig) finalize(name string, c *Config) error {
@@ -102,11 +114,7 @@ func (o *OAuthConfig) finalize(name string, c *Config) error {
 		}
 		o.TokenStore = filepath.Join(dir, "watchword-gateway", "tokens", name+".json")
 	}
-	if strings.HasPrefix(o.TokenStore, "~/") {
-		if home, err := os.UserHomeDir(); err == nil {
-			o.TokenStore = filepath.Join(home, o.TokenStore[2:])
-		}
-	}
+	o.TokenStore = expandHome(o.TokenStore)
 	if o.RefreshSkew == 0 {
 		o.RefreshSkew = Duration(60 * time.Second)
 	}
@@ -140,12 +148,13 @@ var ErrLoginRequired = errors.New("login required")
 // login. errors.Is(err, ErrLoginRequired) matches it. Frontends turn it into
 // a login prompt with a real URL (see login_gate.go).
 type LoginRequiredError struct {
-	Secret string
-	Reason string
+	Secret  string
+	Reason  string
+	Command string // logs in from a terminal
 }
 
 func (e *LoginRequiredError) Error() string {
-	return fmt.Sprintf("oauth secret %q: %s: login required (run `watchword-gateway login %s`)", e.Secret, e.Reason, e.Secret)
+	return fmt.Sprintf("oauth secret %q: %s: login required (run `%s`)", e.Secret, e.Reason, e.Command)
 }
 
 func (e *LoginRequiredError) Is(target error) bool { return target == ErrLoginRequired }
@@ -178,7 +187,7 @@ func newOAuthProvider(name string, cfg *OAuthConfig, discoveryURL string, secret
 }
 
 func (p *oauthProvider) loginRequired(reason string) error {
-	return &LoginRequiredError{Secret: p.name, Reason: reason}
+	return &LoginRequiredError{Secret: p.name, Reason: reason, Command: p.cfg.loginCommand(p.name)}
 }
 
 // markStale forces a refresh on the next Token call (after an upstream 401).
@@ -334,34 +343,13 @@ func (p *oauthProvider) load() (*tokenSet, error) {
 	return &t, nil
 }
 
-// save writes the token store atomically with mode 0600.
 func (p *oauthProvider) save(t *tokenSet) error {
 	t.UpdatedAt = time.Now().UTC()
 	b, err := json.MarshalIndent(t, "", "  ")
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(p.cfg.TokenStore)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, ".tokens-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if err := f.Chmod(0o600); err != nil {
-		f.Close()
-		return err
-	}
-	if _, err := f.Write(b); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), p.cfg.TokenStore)
+	return writePrivateFile(p.cfg.TokenStore, b)
 }
 
 func (p *oauthProvider) clientID(t *tokenSet) string {
@@ -454,7 +442,10 @@ func (p *oauthProvider) tokenRequest(ctx context.Context, endpoint string, form 
 		oauthError
 	}
 	if err := json.Unmarshal(body, &r); err != nil {
-		return nil, fmt.Errorf("oauth secret %q: token endpoint returned HTTP %d: %s", p.name, resp.StatusCode, truncate(string(body), 200))
+		return nil, &httpStatusError{
+			msg:  fmt.Sprintf("oauth secret %q: token endpoint returned HTTP %d: %s", p.name, resp.StatusCode, truncate(string(body), 200)),
+			code: resp.StatusCode,
+		}
 	}
 	if r.Code != "" || resp.StatusCode/100 != 2 || r.AccessToken == "" {
 		oe := r.oauthError
@@ -616,7 +607,7 @@ func (p *oauthProvider) getJSON(ctx context.Context, target string, v any) error
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("GET %s: HTTP %d", target, resp.StatusCode)
+		return &httpStatusError{msg: fmt.Sprintf("GET %s: HTTP %d", target, resp.StatusCode), code: resp.StatusCode}
 	}
 	return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(v)
 }

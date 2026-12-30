@@ -209,6 +209,18 @@ kubectl port-forward svc/watchword-gw 3001:3001     # по умолчанию с
 claude mcp add watchword -- watchword-gateway stdio --config /abs/path/stdio.yaml
 ```
 
+Для одного сервера конфиг не нужен, хватит флагов:
+
+```bash
+claude mcp add watchword -- watchword-gateway stdio \
+  --url https://watchword.example.com/mcp --token-file ~/.config/watchword-gateway/token
+```
+
+Вместо `--token-file` можно указать `--token-env`, `--token-command` или
+`--oauth` (все флаги — в [reference.md](reference.md#один-сервер-без-конфига)).
+Разница с конфигом: адрес Watchword виден в настройках Claude Code и в
+`claude mcp list`. Если он должен остаться только у шлюза, берите `--config`.
+
 - Claude Code запускает шлюз дочерним процессом, по одному на сессию. Каждый
   процесс открывает свою сессию к upstream.
 - Если в конфиге несколько серверов, нужен `--server NAME`, иначе берётся `default_server`.
@@ -219,3 +231,48 @@ claude mcp add watchword -- watchword-gateway stdio --config /abs/path/stdio.yam
   [oauth.md](oauth.md#несколько-процессов)).
 - Лог шлюза идёт в stderr. Claude Code не показывает его в разговоре; смотрите
   `claude --debug`.
+
+### Старт без связи с сервером
+
+Stdio-сервер, который не ответил на `initialize`, Claude Code помечает как
+упавший и сам больше не запускает: до ручного Reconnect в `/mcp` инструментов в
+сессии нет. Поэтому шлюз запоминает последние ответы HTTP-сервера на
+`initialize` и запросы списков. Если при старте сервер недоступен, шлюз отвечает
+из запомненного, и статус остаётся `✔ Connected`.
+
+- **Подключение** происходит при первом вызове инструмента. Пока сервера нет,
+  вызов возвращает ошибку `… Nothing was sent to the server; try again later`.
+  Сам шлюз такой вызов не повторяет.
+- **После подключения** шлюз шлёт `notifications/tools/list_changed`, и клиент
+  перечитывает список инструментов.
+- **Что считается «недоступен»:** ошибка сети, нет ответа за
+  `stdio.connect_timeout`, HTTP 429 и 5xx, истёкший OAuth-логин. Неверный токен
+  или адрес (HTTP 401, 403, 404) и нечитаемый секрет — ошибка настройки: её шлюз
+  по-прежнему показывает сразу, при подключении.
+- **Самый первый запуск** требует связи: запоминать ещё нечего.
+- **Что хранится:** описания инструментов и сведения о сервере. Результатов
+  вызовов и секретов там нет. Файлы лежат в `stdio.cache_dir` с правами `0600`.
+- **Выключить:** `stdio: {offline_start: false}`.
+
+Это работает только в режиме `stdio` и только для серверов с `url`.
+
+### Claude Code в контейнере
+
+Процесс `stdio` заменяет `host.docker.internal`: он работает в том же контейнере,
+что и Claude Code, и сам идёт на адрес Watchword. Положите в образ бинарник под
+Linux и подключите его:
+
+```bash
+CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags='-s -w' \
+  -o watchword-gateway ./gateway/cmd/watchword-gateway     # GOARCH — как у образа
+# внутри контейнера:
+claude mcp add watchword -- watchword-gateway stdio \
+  --url https://watchword.example.com/mcp --token-file /run/secrets/watchword_token
+```
+
+Токен при этом лежит в контейнере, и Bash модели может его прочитать. Если это
+не подходит, берите [вариант C](#c-claude-code-в-devcontainer): там токены только у
+контейнера шлюза.
+
+Чтобы запомненные ответы пережили пересоздание контейнера, вынесите
+`stdio.cache_dir` на volume.

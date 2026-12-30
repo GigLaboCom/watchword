@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -22,6 +23,10 @@ Usage:
   watchword-gateway login  [--config FILE] [--device] SECRET
   watchword-gateway check  [--config FILE]
   watchword-gateway version
+
+One HTTP server without a config file (all commands):
+  watchword-gateway stdio --url URL [--server NAME] [--rewrite-files]
+      [--token-file FILE | --token-env NAME | --token-command CMD | --oauth [--scopes "A B"]]
 
 serve   HTTP frontend: MCP at /mcp/<server> (and /mcp for the default server),
         file links at /f/<id>, OAuth login at /oauth/login/<secret>.
@@ -55,11 +60,19 @@ func main() {
 	configPath := fs.String("config", os.Getenv("WATCHWORD_GW_CONFIG"), "config file")
 	listen := fs.String("listen", os.Getenv("WATCHWORD_GW_LISTEN"), "listen address (serve)")
 	publicBase := fs.String("public-base-url", os.Getenv("WATCHWORD_GW_PUBLIC_BASE_URL"), "base URL for links handed to the model (serve)")
-	server := fs.String("server", "", "server to expose (stdio)")
+	server := fs.String("server", "", "server to expose (stdio); with --url, its name")
 	device := fs.Bool("device", false, "use the device flow instead of a browser redirect (login)")
+	var quick gateway.QuickOptions
+	fs.StringVar(&quick.URL, "url", "", "MCP URL of one server, instead of a config file")
+	fs.StringVar(&quick.TokenFile, "token-file", "", "with --url: file holding the bearer token")
+	fs.StringVar(&quick.TokenEnv, "token-env", "", "with --url: environment variable holding the bearer token")
+	fs.StringVar(&quick.TokenCommand, "token-command", "", "with --url: shell command printing the bearer token")
+	fs.BoolVar(&quick.OAuth, "oauth", false, "with --url: log in with OAuth")
+	fs.StringVar(&quick.Scopes, "scopes", "", "with --oauth: scopes to request")
+	fs.BoolVar(&quick.RewriteFiles, "rewrite-files", false, "with --url: serve Watchword file links locally")
 	_ = fs.Parse(os.Args[2:])
 
-	cfg, err := gateway.LoadConfig(*configPath, gateway.Overrides{Listen: *listen, PublicBaseURL: *publicBase})
+	cfg, err := loadConfig(fs, *configPath, *server, quick, gateway.Overrides{Listen: *listen, PublicBaseURL: *publicBase})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "watchword-gateway:", err)
 		os.Exit(1)
@@ -78,18 +91,43 @@ func main() {
 	case "check":
 		err = gw.Check(ctx, os.Stdout)
 	case "login":
-		if fs.NArg() != 1 {
-			fmt.Fprintln(os.Stderr, "usage: watchword-gateway login [--config FILE] [--device] SECRET")
+		secret := fs.Arg(0)
+		if fs.NArg() == 0 && quick.URL != "" {
+			secret = cfg.DefaultServer // the only secret, named after the server
+		}
+		if secret == "" || fs.NArg() > 1 {
+			fmt.Fprintln(os.Stderr, "usage: watchword-gateway login [--config FILE] [--device] SECRET\n       watchword-gateway login --url URL --oauth [--device]")
 			os.Exit(2)
 		}
 		if *device {
-			err = gateway.LoginDevice(ctx, gw.Secrets(), fs.Arg(0), os.Stdout)
+			err = gateway.LoginDevice(ctx, gw.Secrets(), secret, os.Stdout)
 		} else {
-			err = gateway.LoginBrowser(ctx, gw.Secrets(), fs.Arg(0), os.Stdout)
+			err = gateway.LoginBrowser(ctx, gw.Secrets(), secret, os.Stdout)
 		}
 	}
 	if err != nil {
 		log.Error("watchword-gateway failed", "command", cmd, "error", err)
 		os.Exit(1)
 	}
+}
+
+// loadConfig reads the config file, or builds a config from --url and the
+// flags that go with it. --url wins over WATCHWORD_GW_CONFIG, which the
+// container image always sets, but not over an explicit --config.
+func loadConfig(fs *flag.FlagSet, path, server string, quick gateway.QuickOptions, ov gateway.Overrides) (*gateway.Config, error) {
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	if !given["url"] {
+		for _, name := range []string{"token-file", "token-env", "token-command", "oauth", "scopes", "rewrite-files"} {
+			if given[name] {
+				return nil, fmt.Errorf("--%s needs --url", name)
+			}
+		}
+		return gateway.LoadConfig(path, ov)
+	}
+	if given["config"] {
+		return nil, errors.New("use either --config or --url")
+	}
+	quick.Name = server
+	return gateway.QuickConfig(quick, ov)
 }

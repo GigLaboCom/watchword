@@ -590,6 +590,7 @@ func (g *Gateway) RunStdio(ctx context.Context, server string, in io.Reader, out
 	// by a single goroutine in the order the upstream sent them. The
 	// session is opened at the client's initialize, so an upstream login
 	// can be prompted for before any upstream connection exists.
+	cache := openReplyCache(g.cfg.Stdio, rt)
 	lst := newListener()
 	stop := make(chan struct{})
 	defer close(stop)
@@ -669,9 +670,12 @@ func (g *Gateway) RunStdio(ctx context.Context, server string, in io.Reader, out
 			}
 			var need []loginNeed
 			mode := ""
-			if sess != nil {
+			switch {
+			case sess != nil && sess.isOffline():
+				// The upstream prompts for the login when it has to connect.
+			case sess != nil:
 				need, mode = g.gate(ctx, sess, msgs, frontendStdio)
-			} else if len(rt.oauthSecrets) > 0 && initializeMsg(msgs) != nil {
+			case len(rt.oauthSecrets) > 0 && initializeMsg(msgs) != nil && !cache.usable():
 				need = rt.loginNeeded(ctx)
 			}
 			for _, m := range msgs {
@@ -689,6 +693,9 @@ func (g *Gateway) RunStdio(ctx context.Context, server string, in io.Reader, out
 						continue
 					}
 					s.caps = parseClientCaps(m)
+					s.allowOffline(cache, g.cfg.Stdio.ConnectTimeout.D(), func(id json.RawMessage, login *LoginRequiredError) json.RawMessage {
+						return g.loginPromptResponse(s, id, login.need(), promptMode(rt.cfg, s.caps, frontendStdio, false), frontendStdio)
+					})
 					sess, sessDone = s, s.Done()
 					unregister = s.attach(lst, true)
 				case sess == nil:

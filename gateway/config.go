@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -94,6 +95,16 @@ type LogConfig struct {
 type StdioFrontendConfig struct {
 	FilesListen   string `yaml:"files_listen"`    // default 127.0.0.1:0 (random port)
 	PublicBaseURL string `yaml:"public_base_url"` // default http://<actual files_listen address>
+
+	// OfflineStart lets a session start from the upstream's remembered
+	// answers when the upstream cannot be used (offline.go). Default: true.
+	OfflineStart *bool `yaml:"offline_start"`
+	// CacheDir holds the remembered answers.
+	// Default: <user cache dir>/watchword-gateway.
+	CacheDir string `yaml:"cache_dir"`
+	// ConnectTimeout is how long a client that can be answered offline
+	// waits for the upstream. Keep it below the client's startup timeout.
+	ConnectTimeout Duration `yaml:"connect_timeout"`
 }
 
 // ServerConfig describes one upstream MCP server.
@@ -170,7 +181,7 @@ var serverNameRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 // LoadConfig reads, defaults and validates a config file.
 func LoadConfig(path string, ov Overrides) (*Config, error) {
 	if path == "" {
-		return nil, errors.New("no config file given (use --config or WATCHWORD_GW_CONFIG)")
+		return nil, errors.New("no config file given (use --config or WATCHWORD_GW_CONFIG, or --url for one server)")
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -187,16 +198,21 @@ func ParseConfig(data []byte, ov Overrides) (*Config, error) {
 	if err := dec.Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("parsing config: %w", err)
 	}
-	if ov.Listen != "" {
-		cfg.Listen = ov.Listen
-	}
-	if ov.PublicBaseURL != "" {
-		cfg.PublicBaseURL = ov.PublicBaseURL
-	}
-	if err := cfg.finalize(); err != nil {
+	if err := cfg.apply(ov); err != nil {
 		return nil, err
 	}
 	return &cfg, nil
+}
+
+// apply sets the overrides, fills in the defaults and validates.
+func (c *Config) apply(ov Overrides) error {
+	if ov.Listen != "" {
+		c.Listen = ov.Listen
+	}
+	if ov.PublicBaseURL != "" {
+		c.PublicBaseURL = ov.PublicBaseURL
+	}
+	return c.finalize()
 }
 
 func (c *Config) finalize() error {
@@ -217,6 +233,17 @@ func (c *Config) finalize() error {
 	}
 	if c.Stdio.FilesListen == "" {
 		c.Stdio.FilesListen = "127.0.0.1:0"
+	}
+	if c.Stdio.OfflineStart == nil {
+		on := true
+		c.Stdio.OfflineStart = &on
+	}
+	c.Stdio.CacheDir = expandHome(c.Stdio.CacheDir)
+	switch {
+	case c.Stdio.ConnectTimeout == 0:
+		c.Stdio.ConnectTimeout = Duration(10 * time.Second)
+	case c.Stdio.ConnectTimeout < 0:
+		return errors.New("stdio.connect_timeout must be positive")
 	}
 
 	host, port, err := net.SplitHostPort(c.Listen)
@@ -401,6 +428,16 @@ func (s *ServerConfig) finalizeClientAuth(name string, haveLocalToken bool) erro
 		return fmt.Errorf("server %q: login_prompt must be auto, elicitation, challenge or error", name)
 	}
 	return nil
+}
+
+// expandHome replaces a leading "~/" with the home directory.
+func expandHome(path string) string {
+	if strings.HasPrefix(path, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, path[2:])
+		}
+	}
+	return path
 }
 
 type templateRef struct{ where, name string }

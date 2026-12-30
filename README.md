@@ -195,6 +195,15 @@ watchword-gateway serve --config gateway/examples/host.yaml
 claude mcp add --transport http watchword http://127.0.0.1:3001/mcp/watchword
 ```
 
+Or without a daemon, a port or a config file: Claude Code starts the process, and the
+process goes to the Watchword URL. This also works inside a container, in place of
+`host.docker.internal`:
+
+```bash
+claude mcp add watchword -- watchword-gateway stdio \
+  --url https://watchword.example.com/mcp --token-file ~/.config/watchword-gateway/token
+```
+
 Documentation (in Russian) lives in [`gateway/docs/`](gateway/docs/README.md):
 
 - [Getting started](gateway/docs/getting-started.md)

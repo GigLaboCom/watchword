@@ -15,7 +15,8 @@
 | Сообщение | Причина и решение |
 |---|---|
 | `parsing config: yaml: unmarshal errors: … field X not found in type gateway.…` | Опечатка или ключ не на своём уровне. Сверьтесь с [configuration.md](configuration.md). |
-| `no config file given (use --config or WATCHWORD_GW_CONFIG)` | Не указан конфиг. |
+| `no config file given (use --config or WATCHWORD_GW_CONFIG, or --url for one server)` | Не указан ни конфиг, ни адрес сервера. |
+| `use either --config or --url`, `--token-file needs --url` | `--url` заменяет конфиг, а флаги токена работают только с ним. См. [reference.md](reference.md#один-сервер-без-конфига). |
 | `no servers configured` | Пустой раздел `servers`. |
 | `server "x": type must be http or stdio (got "")` | У сервера заданы и `url`, и `command` (или ни то, ни другое). Оставьте одно или задайте `type`. |
 | `server "x": url "…" must be an absolute http(s) URL` | В `url` нет схемы или хоста. |
@@ -41,6 +42,7 @@
 | Ошибка в ответе на `initialize`: `cannot call upstream "x": …`, `upstream "x" returned HTTP …` | Шлюз доступен, а upstream нет. Запустите `check`: там будет причина (DNS, TLS, прокси, 401, OAuth). |
 | HTTP 502 `gateway cannot reach upstream …` | Для stdio-сервера: процесс не запустился или не удалось получить секреты для его `env`. Причина — в тексте ошибки. |
 | HTTP 503 | Достигнут `max_sessions`. Посмотрите `sessions` в `/healthz`. Брошенные сессии закрываются через `session_idle_ttl`. |
+| stdio: `✔ Connected`, а вызовы возвращают `… Nothing was sent to the server; try again later` | Сервер недоступен, шлюз стартовал из запомненных описаний ([как это работает](deployment.md#старт-без-связи-с-сервером)). Причина — в начале текста ошибки. Перезапускать ничего не нужно: следующий вызов подключится сам. |
 | Подключился, но инструменты падают с `login required` или `needs you to log in` | Нет OAuth-логина. См. [OAuth](#oauth) и [Логин из Claude Code](#логин-из-claude-code) ниже. |
 
 ## Секреты
@@ -85,7 +87,7 @@
 | `invalid_target: resource must be the URL of an MCP endpoint with client_auth: oauth …` | Клиент запросил токен для сервера без `client_auth: oauth` или с опечаткой в URL. |
 | Refresh у клиента: `invalid_grant` `upstream login required …` | Ожидаемо: upstream-логин пропал. Claude Code покажет `! Needs authentication`, повторный Authenticate проведёт через логин upstream. |
 | Логин по ссылке прошёл, а Claude Code не продолжил | Клиент не обработал `notifications/elicitation/complete`. Повторите запрос: шлюз видит, что логин есть, и пропускает запросы. |
-| В stdio ошибка при подключении без ссылки, только `run watchword-gateway login x` | Так задумано: клиент завершает процесс после неудачного `initialize`, и ссылка умерла бы вместе с ним. Выполните `login` или запустите `serve` на порту `redirect_uri`. |
+| В stdio ошибка при подключении без ссылки, только `run watchword-gateway login …` | Это первый запуск: инструменты сервера ещё не запомнены. Ссылки нет намеренно: клиент завершает процесс после неудачного `initialize`, и ссылка умерла бы вместе с ним. Выполните `login` или запустите `serve` на порту `redirect_uri`. |
 
 ## Файловые ссылки
 
@@ -105,6 +107,9 @@
 |---|---|
 | `upstream session lost, re-initializing` | Upstream перезапустился или забыл сессию. Шлюз повторил `initialize` и запрос, клиент этого не заметил. Норма. |
 | `upstream rejected credentials, refreshing and retrying` | Upstream ответил 401. Шлюз обновил секрет и повторил запрос. Норма при ротации токенов. |
+| `upstream is not available; starting with the remembered tools` | Режим `stdio`: сервер недоступен, старт из запомненных описаний. Причина — в поле `reason`. |
+| `connected to the upstream` | Режим `stdio`: связь после такого старта появилась. |
+| `cannot save the reply cache; …` | Нет записи в `stdio.cache_dir`. Всё работает, но следующий старт потребует связи с сервером. |
 | `session expired (idle)` | Клиент не обращался дольше `session_idle_ttl`. |
 | `dropping server message: no client stream is reading` | Сервер прислал уведомление, когда у клиента не было открытого потока. Обычно безвредно. |
 | `upstream event stream broke` | Оборвался GET-поток к upstream. Шлюз переподключается сам. |

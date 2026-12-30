@@ -38,7 +38,17 @@ func TestMain(m *testing.M) {
 		_ = server.ServeStdio(s)
 		return
 	}
-	os.Exit(m.Run())
+	// The stdio frontend remembers upstream answers in the user's cache dir.
+	home, err := os.MkdirTemp("", "watchword-gateway-test")
+	if err != nil {
+		panic(err)
+	}
+	for _, k := range []string{"HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"} {
+		_ = os.Setenv(k, home)
+	}
+	code := m.Run()
+	_ = os.RemoveAll(home)
+	os.Exit(code)
 }
 
 func testLogger() *slog.Logger {

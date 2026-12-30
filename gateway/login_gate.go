@@ -33,8 +33,9 @@ const codeURLElicitationRequired = -32042
 
 // loginNeed is one upstream OAuth secret that needs an interactive login.
 type loginNeed struct {
-	secret string
-	reason string
+	secret  string
+	reason  string
+	command string
 }
 
 // oauthSecretNames lists the authorization_code OAuth secrets a server uses
@@ -75,11 +76,15 @@ func (rt *serverRuntime) loginNeeded(ctx context.Context) []loginNeed {
 		if _, err := rt.secrets.Get(ctx, name); err != nil {
 			var lr *LoginRequiredError
 			if errors.As(err, &lr) {
-				out = append(out, loginNeed{secret: name, reason: lr.Reason})
+				out = append(out, lr.need())
 			}
 		}
 	}
 	return out
+}
+
+func (e *LoginRequiredError) need() loginNeed {
+	return loginNeed{secret: e.Secret, reason: e.Reason, command: e.Command}
 }
 
 type frontendKind int
@@ -145,7 +150,7 @@ func (g *Gateway) loginURL(secret string, fe frontendKind) string {
 
 // loginMessage is the human-readable prompt, for the user and the model.
 func loginMessage(server string, need loginNeed, link string) string {
-	how := fmt.Sprintf("run `watchword-gateway login %s`", need.secret)
+	how := fmt.Sprintf("run `%s`", need.command)
 	if link != "" {
 		how = fmt.Sprintf("open %s in a browser (or %s)", link, how)
 	}

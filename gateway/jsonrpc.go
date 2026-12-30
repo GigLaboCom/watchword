@@ -87,6 +87,15 @@ func errorResponse(id json.RawMessage, code int, msg string) json.RawMessage {
 	return b
 }
 
+func resultResponse(id, result json.RawMessage) json.RawMessage {
+	b, _ := json.Marshal(struct {
+		JSONRPC string          `json:"jsonrpc"`
+		ID      json.RawMessage `json:"id"`
+		Result  json.RawMessage `json:"result"`
+	}{"2.0", id, result})
+	return b
+}
+
 // errorResponseData is errorResponse with an error.data member.
 func errorResponseData(id json.RawMessage, code int, msg string, data any) json.RawMessage {
 	if len(id) == 0 {

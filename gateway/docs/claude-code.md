@@ -14,6 +14,8 @@ stdio — Claude Code сам запускает шлюз на каждую се�
 claude mcp add watchword -- watchword-gateway stdio --config /abs/path/config.yaml
 # несколько серверов в одном конфиге — по записи на каждый:
 claude mcp add github -- watchword-gateway stdio --config /abs/path/config.yaml --server github
+# один сервер, без конфига:
+claude mcp add watchword -- watchword-gateway stdio --url https://watchword.example.com/mcp --token-file ~/.config/watchword-gateway/token
 ```
 
 Куда записывается настройка, задаёт `--scope`:

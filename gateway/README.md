@@ -23,6 +23,9 @@ Claude Code ── stdio ────▶ watchword-gateway stdio        ┘     
   файла шлюз передаёт сам.
 - **stdio в обе стороны.** Клиент может запускать шлюз как stdio-процесс, а шлюз
   может запускать локальные stdio-серверы и передавать им секреты через env.
+- **stdio-режим переживает недоступный сервер.** Если Watchword не отвечает при
+  старте, Claude Code всё равно видит инструменты, а шлюз подключается при первом
+  вызове.
 - **Перезапуск upstream клиент не замечает.** Шлюз повторяет `initialize` и запрос.
 - **Защита от чужих запросов.** Проверяются `Host` и `Origin`, POST принимается
   только с `Content-Type: application/json`, можно включить `local_token`.
@@ -36,6 +39,14 @@ watchword-gateway serve --config gateway/examples/host.yaml
 
 claude mcp add --transport http watchword http://127.0.0.1:3001/mcp/watchword
 claude mcp list   # watchword: http://127.0.0.1:3001/mcp/watchword (HTTP) - ✔ Connected
+```
+
+Без демона, порта и конфига — Claude Code сам запускает процесс, а тот идёт на
+адрес Watchword (подходит и для контейнера вместо `host.docker.internal`):
+
+```bash
+claude mcp add watchword -- watchword-gateway stdio \
+  --url https://watchword.example.com/mcp --token-file ~/.config/watchword-gateway/token
 ```
 
 Пошагово — в [docs/getting-started.md](docs/getting-started.md).
@@ -83,5 +94,7 @@ go test -race ./gateway/...
 - `upstream_http.go`, `upstream_stdio.go` — соединения с серверами;
 - `session.go` — маршрутизация и порядок сообщений;
 - `gateway.go` — HTTP- и stdio-фронтенды;
+- `offline.go` — старт `stdio` без upstream;
+- `quick.go` — запуск с `--url` вместо конфига;
 - `rewrite.go`, `files.go` — файловые ссылки;
 - `secrets.go`, `oauth.go`, `oauth_flow.go` — креды.
